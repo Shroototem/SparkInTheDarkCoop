@@ -1,0 +1,85 @@
+using System.Collections.Generic;
+using System.Linq;
+using HandItems;
+using Management;
+using SparkCoop.Net;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SparkCoop.Flow
+{
+    /// <summary>An item as the game would save it: enough to make it again anywhere.</summary>
+    internal struct ItemData
+    {
+        public string Id, Prefab, Save;
+
+        public static ItemData Of(SaveableObject o) => new ItemData
+        {
+            Id = o.GetUniqueID(),
+            Prefab = PrefabOf(o),
+            Save = JsonUtility.ToJson(o.GetComponent<ISaveable>().GetSaveData()),
+        };
+
+        public static string PrefabOf(SaveableObject o) => string.IsNullOrEmpty(o.PrefabName) ? o.name : o.PrefabName;
+
+        public void Write(NetWriter w) { w.String(Id); w.String(Prefab); w.String(Save); }
+        public static ItemData Read(NetReader r) => new ItemData { Id = r.String(), Prefab = r.String(), Save = r.String() };
+    }
+
+    /// <summary>
+    /// Everything about one player's hero, in the game's own save format: stats, skills, buffs, notes,
+    /// recipes, position (PlayerData), what they know (GeneralData) and each item they carry. Lives with
+    /// the host, in memory and inside the host's save.
+    /// </summary>
+    internal sealed class HeroRecord
+    {
+        public string Key = "", PlayerName = "", Level = "";
+        public string Player, General;
+        public List<ItemData> Items = new List<ItemData>();
+
+        private PlayerData _data;
+        public PlayerData Data => _data ?? (_data = JsonUtility.FromJson<PlayerData>(Player));
+        public string HeroName => Data.Name;
+
+        /// <summary>The host sees where they stand; the record itself is only sent now and then.</summary>
+        public void StandAt(Vector3 at) { Data.PlayerPosition = at; Player = JsonUtility.ToJson(Data); }
+
+        /// <summary>The local hero as it is now.</summary>
+        public static HeroRecord Capture()
+        {
+            var inventory = MainChar.Instance.Inventory;
+            var record = new HeroRecord
+            {
+                Level = SceneManager.GetActiveScene().name,
+                Player = JsonUtility.ToJson(SaveGameSystem.GetPlayerData()),
+                General = JsonUtility.ToJson(SaveGameSystem.GetGeneralData()),
+            };
+            foreach (var item in inventory.InventoryList.Concat(inventory.Notes).Concat(inventory.Recipes).Concat(LoadedBolts(inventory)))
+                if (Sync.Items.IdOf(item) != null && item.GetComponent<ISaveable>() != null) record.Items.Add(ItemData.Of(item.GetComponent<SaveableObject>()));
+            return record;
+        }
+
+        /// <summary>A bolt lying in a crossbow is in nobody's inventory.</summary>
+        private static IEnumerable<HandItem> LoadedBolts(Inventory inventory) =>
+            inventory.InventoryList.OfType<Weapon>().SelectMany(w => w.GetComponentsInChildren<HandItem>(true).Where(i => i != w));
+
+        public void Write(NetWriter w)
+        {
+            var inner = new NetWriter(16384);
+            inner.String(Key); inner.String(PlayerName); inner.String(Level); inner.String(Player); inner.String(General);
+            inner.VarUInt((uint)Items.Count);
+            foreach (var item in Items) item.Write(inner);
+            w.Packed(inner.Buffer, inner.Length);
+        }
+
+        public static HeroRecord Read(NetReader r)
+        {
+            var data = r.Packed();
+            r = new NetReader(data, 0, data.Length);
+            var record = new HeroRecord { Key = r.String() ?? "", PlayerName = r.String(), Level = r.String(), Player = r.String(), General = r.String() };
+            for (uint n = r.VarUInt(); n > 0; n--) record.Items.Add(ItemData.Read(r));
+            if (record.Data == null) throw new NetReadException("no hero in the record");
+            return record;
+        }
+    }
+}

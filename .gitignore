@@ -1,0 +1,23 @@
+# Build output
+obj/
+bin/
+CoopMod/Output/
+*.dll
+*.pdb
+
+# The game's own code and assets, and notes that quote them: never publish
+/reference/
+/docs/research/
+
+# Only for this PC: test copies of the game with their scripts, earlier builds
+/testenv/
+/CoopMod/tools/TestHarness/
+/backup/
+
+# Personal
+.env
+*.log
+.claude/
+.vs/
+.vscode/
+.idea/

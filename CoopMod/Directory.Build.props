@@ -1,0 +1,14 @@
+<Project>
+  <!-- Shared by the mod and its tools. Override the game folder with the SPARK_DIR environment
+       variable, or with ./build.sh -p:GameDir="/path/to/Spark in the Dark". -->
+  <PropertyGroup>
+    <GameDir Condition="'$(GameDir)' == '' and '$(SPARK_DIR)' != ''">$(SPARK_DIR)</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">$(HOME)/.local/share/Steam/steamapps/common/Spark in the Dark</GameDir>
+    <Managed>$(GameDir)/Spark in the Dark_Data/Managed</Managed>
+    <MelonDir>$(GameDir)/MelonLoader/net472</MelonDir>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <PublicizedDir>$(MSBuildThisFileDirectory)obj/publicized</PublicizedDir>
+  </PropertyGroup>
+</Project>

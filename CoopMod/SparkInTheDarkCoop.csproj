@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>SparkInTheDarkCoop</AssemblyName>
+    <RootNamespace>SparkCoop</RootNamespace>
+    <Version>1.0.0</Version>
+    <!-- Also what lets the mod use the game's private members at run time (Mono skips the check). -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Deterministic>true</Deterministic>
+    <DebugType>portable</DebugType>
+    <OutputPath>Output/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <DefaultItemExcludes>$(DefaultItemExcludes);tools/**;Output/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="MelonLoader"><HintPath>$(MelonDir)/MelonLoader.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(MelonDir)/0Harmony.dll</HintPath><Private>false</Private></Reference>
+    <!-- Every member public, made by tools/Publicizer (see build.sh). -->
+    <Reference Include="Assembly-CSharp"><HintPath>$(PublicizedDir)/Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="$(Managed)/UnityEngine*.dll"><Private>false</Private></Reference>
+    <Reference Include="$(Managed)/com.rlabrecque.steamworks.net.dll"><Private>false</Private></Reference>
+    <Reference Include="$(Managed)/Unity.InputSystem.dll"><Private>false</Private></Reference>
+    <Reference Include="$(Managed)/Unity.AI.Navigation.dll"><Private>false</Private></Reference>
+    <Reference Include="$(Managed)/Unity.Postprocessing.Runtime.dll"><Private>false</Private></Reference>
+  </ItemGroup>
+
+</Project>
