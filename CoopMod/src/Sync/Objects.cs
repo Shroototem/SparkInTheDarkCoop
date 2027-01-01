@@ -74,7 +74,7 @@ namespace SparkCoop.Sync
                 seen[root.name] = n + 1;
                 string path = root.name + "~" + n;
                 foreach (var c in root.GetComponentsInChildren<MonoBehaviour>(true))
-                    if (c is SwitchAction || c is DestroyObject || c is SteelGate || c is StaticLampAction || c is LiftActiveElement || c is ForgeAction) _paths[c] = path + PathOf(c.transform, root.transform);
+                    if (c is SwitchAction || c is DestroyObject || c is SteelGate || c is StaticLampAction || c is LiftActiveElement || c is ForgeAction || c is DummyAction) _paths[c] = path + PathOf(c.transform, root.transform);
             }
         }
 
@@ -147,6 +147,20 @@ namespace SparkCoop.Sync
                     break;
                 case DestroyObject breakable:
                     Add(c, "broken", () => Flag(breakable.IsDestroyed), s => { if (Is(s) && !breakable.IsDestroyed) breakable.DestroyFromHit(breakable.transform.position + Vector3.up, true, false); });
+                    break;
+                case DummyAction dummy:
+                    // How much it can still take, then what it has lost: right arm, left arm, and the shield of each.
+                    string Dummy() { var d = (DummyAction.DummySaveData)dummy.GetSaveData(); return Mathf.RoundToInt(Mathf.Max(0f, d.Durability)) + ":" + Flag(d.DestroyedRightHand) + Flag(d.DestroyedLeftHand) + Flag(d.DetachedRightHandShield) + Flag(d.DetachedLeftHandShield); }
+                    Add(c, "dummy", Dummy, s =>
+                    {
+                        var p = s.Split(':');
+                        string now = Dummy().Split(':')[1];
+                        bool Lost(int part) => Is(p[1][part].ToString()) && now[part] == '0';
+                        float left = int.Parse(p[0]);
+                        if (left < dummy.Durability && !dummy.Animation.isPlaying) dummy.Rotate();
+                        // Only what it did not lose here yet: loading a state breaks things off once more.
+                        if (dummy.Durability > 0f) dummy.ApplyState(new DummyAction.DummySaveData { DestroyedRightHand = Lost(0), DestroyedLeftHand = Lost(1), DetachedRightHandShield = Lost(2), DetachedLeftHandShield = Lost(3), InitDurability = dummy._initDurability, Durability = left });
+                    });
                     break;
                 case StaticLampAction lamp:
                     Add(c, "lamp", () => Flag(lamp.IsActive), s => { if (lamp.IsActive != Is(s)) lamp.SetActiveImmediately(Is(s)); });
@@ -446,7 +460,7 @@ namespace SparkCoop.Sync
         public override void PlayerGotWorld(PlayerInfo player)
         {
             foreach (var w in _all)
-                if (w.NoId && w.Object && w.Known != null && (w.Known != w.AtStart || w.Object is SteelGate || w.Object is StaticLampAction || (w.Object is SwitchAction && w.Known == "0") || (w.Object is DestroyObject && w.Known == "1")))
+                if (w.NoId && w.Object && w.Known != null && (w.Known != w.AtStart || w.Object is SteelGate || w.Object is StaticLampAction || (w.Object is SwitchAction && w.Known == "0") || (w.Object is DestroyObject && w.Known == "1") || w.Object is DummyAction))
                     Send(w, null, player.Id);
             var hero = Necropolis.Instance.CurrentHero;
             foreach (HeroEvent e in Enum.GetValues(typeof(HeroEvent))) if (IsShared(e) && hero.HasHeroEvent(e)) SendEvent(e, player.Id);

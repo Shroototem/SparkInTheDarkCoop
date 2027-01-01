@@ -37,6 +37,8 @@ namespace SparkCoop.Sync
         public string Appearance = "";
         public int Bits;
         public byte Bolts = 255;
+        /// <summary>Host: whom they watch while they are down.</summary>
+        public byte Watches = 255;
         public readonly HeroBodyShape.State Shape = new HeroBodyShape.State();
         public Vector3 Pos;
         public float Yaw;
@@ -44,6 +46,13 @@ namespace SparkCoop.Sync
         public GameObject[] Hands;
         public PlayerHead[] Heads;
         public Transform Hair, Bones;
+        /// <summary>Which of the things they wear are poisoned, one bit for each.</summary>
+        public int Poisoned;
+        /// <summary>What they wear and hold, for the sounds of it.</summary>
+        public SkillType Armor;
+        public readonly HeroSounds.Weight[] Swings = new HeroSounds.Weight[3];
+        /// <summary>For the plates on the floor, which count who stands on them. Far below the world, where it touches nothing.</summary>
+        public Collider Feet;
 
         public bool Down => (Flags & HeroFlags.Down) != 0;
         public bool Hidden => (Flags & HeroFlags.Hidden) != 0;
@@ -68,7 +77,16 @@ namespace SparkCoop.Sync
         public static IEnumerable<Avatar> All => _all.Values;
         public static Avatar Of(byte id) => _all.TryGetValue(id, out var a) && a.Root ? a : null;
         public static Avatar Of(CharacterBase character) => _all.Values.FirstOrDefault(a => a.Character == character);
-        public static Vector3? LastPosition(byte id) => Of(id)?.Position;
+        /// <summary>Null for the fallen, who may lie in an abyss, and for those in a tunnel: then their record knows better.</summary>
+        public static Vector3? LastPosition(byte id) => Of(id) is Avatar a && !a.Down && !a.Hidden ? a.Position : (Vector3?)null;
+
+        /// <summary>Is everybody who stands near this place? If not, the hero says who is missing.</summary>
+        public static bool AllNear(Vector3 at, string why)
+        {
+            var missing = All.Where(a => a.Root && !a.Down && (a.Hidden || (a.Position - at).sqrMagnitude > Rules.Near * Rules.Near)).Select(a => Session.NameOf(a.Id)).ToArray();
+            if (missing.Length > 0) UserInterface.Instance.HeroSpeech.SaySpeech(why + " Not here yet: " + string.Join(", ", missing) + ".");
+            return missing.Length == 0;
+        }
 
         public override void Init()
         {
@@ -122,14 +140,14 @@ namespace SparkCoop.Sync
             var c = hero.Character;
             bool resting = UserInterface.Instance.SleepingScreen.gameObject.activeSelf;
             var flags = HeroFlags.None;
-            if (Downed.IsDown || c.IsDead) flags |= HeroFlags.Down;
-            if (hero.IgnoredForEnemy || resting) flags |= HeroFlags.Ignored;
+            if (Downed.IsDown || (c.IsDead && !Downed.Dreaming)) flags |= HeroFlags.Down;
+            if (hero.IgnoredForEnemy || resting || c.IsDead) flags |= HeroFlags.Ignored;
             var lamp = hero.GetLamp();
             if (lamp && lamp.LampMode == LampMode.On && lamp.Type == LampType.Scout) flags |= HeroFlags.ScoutLamp;
             if (c.IsRunning) flags |= HeroFlags.Running;
             if (c.IsJumping) flags |= HeroFlags.Jumping;
             if (resting) flags |= HeroFlags.Resting;
-            if (TransitionWay.Instance && TransitionWay.Instance.Camera.enabled) flags |= HeroFlags.Hidden;
+            if ((TransitionWay.Instance && TransitionWay.Instance.Camera.enabled) || (Downed.InAbyss && hero.GetComponent<Rigidbody>().isKinematic)) flags |= HeroFlags.Hidden;
             if (hero.IsSneakingState()) flags |= HeroFlags.Sneaking;
             // Creatures only ask whether it is dark, dim or lit around somebody.
             int light = c.LightLevel <= 0f ? 0 : c.LightLevel <= 2f ? 1 : 2;
@@ -180,7 +198,9 @@ namespace SparkCoop.Sync
             for (int i = 0; i < hero.Hands.Count && i < 4; i++) if (hero.Hands[i].activeSelf) bits |= 2 << i;
             if (hero.GetArmor() && hero.GetArmor().IsHelmetEnabled) bits |= 32;
             byte bolts = hero.Quiver.gameObject.activeSelf ? (byte)hero.Quiver.Bolts.Count(b => b.activeSelf) : (byte)255;
-            string outfit = bits + "/" + bolts;
+            int poisoned = 0;
+            for (int i = 0; i < ids.Length; i++) if (ids[i] != "" && Items.Find(ids[i])?.GetComponent<Weapon>() is Weapon weapon && weapon.IsPoisoned()) poisoned |= 1 << i;
+            string outfit = bits + "/" + bolts + "/" + poisoned;
             if (all || outfit != _outfit) { changed |= Look.Outfit; _outfit = outfit; }
 
             var lamp = hero.GetLamp();
@@ -195,7 +215,7 @@ namespace SparkCoop.Sync
             w.UShort((ushort)changed);
             for (int i = 0; i < ids.Length; i++) if ((changed & (Look)(1 << i)) != 0) { w.String(ids[i]); if (ids[i] != "") w.String(prefabs[i]); }
             if ((changed & Look.Person) != 0) { w.Byte((byte)hero.Class); w.String(appearance); }
-            if ((changed & Look.Outfit) != 0) { w.Byte((byte)bits); w.Byte(bolts); }
+            if ((changed & Look.Outfit) != 0) { w.Byte((byte)bits); w.Byte(bolts); w.UShort((ushort)poisoned); }
             if ((changed & Look.Lamp) != 0) { w.Byte(intensity); if (lit) { w.Byte(color.r); w.Byte(color.g); w.Byte(color.b); w.Byte(range); } }
             Session.Send(w);
         }
@@ -268,7 +288,7 @@ namespace SparkCoop.Sync
             }
             for (int i = 0; i < a.Ids.Length; i++) if ((changed & (Look)(1 << i)) != 0) { a.Ids[i] = r.String() ?? ""; a.Prefabs[i] = a.Ids[i] != "" ? r.String() : ""; }
             if ((changed & Look.Person) != 0) { a.Class = (CharacterClass)r.Byte(); a.Appearance = r.String(); }
-            if ((changed & Look.Outfit) != 0) { a.Bits = r.Byte(); a.Bolts = r.Byte(); }
+            if ((changed & Look.Outfit) != 0) { a.Bits = r.Byte(); a.Bolts = r.Byte(); a.Poisoned = r.UShort(); }
             if ((changed & Look.Lamp) != 0)
             {
                 a.Light.intensity = r.Byte() / 20f;
@@ -288,11 +308,46 @@ namespace SparkCoop.Sync
                 int slot = i;
                 Safe.Run("look of " + player.Name, () => a.Worn[slot] = Dress(a, slot, a.Ids[slot], a.Prefabs[slot], a.Class, a.Appearance, helmet, lit));
             }
+            if ((changed & (Look.Outfit | Look.Slots)) != 0) ShowPoison(a);
             a.Body.SetActive((a.Bits & 1) != 0);
             for (int i = 0; i < a.Hands.Length && i < 4; i++) a.Hands[i].SetActive((a.Bits & (2 << i)) != 0);
             if (!a.Quiver) return;
             a.Quiver.SetActive(a.Bolts != 255);
             if (a.Bolts != 255) a.Quiver.GetComponent<Quiver>().SetBoltsNumber(a.Bolts);
+        }
+
+        /// <summary>The green on a poisoned blade, the same way the game shows it.</summary>
+        private static void ShowPoison(Avatar a)
+        {
+            for (int i = 1; i < a.Worn.Length; i++)
+                if (a.Worn[i])
+                    foreach (var part in a.Worn[i].GetComponentsInChildren<Renderer>(true))
+                        foreach (var m in part.materials) if (m.HasProperty(Weapon.PoisonIntensity)) m.SetFloat(Weapon.PoisonIntensity, (a.Poisoned >> i & 1));
+        }
+
+        /// <summary>A copy of an item that can only be seen.</summary>
+        public static GameObject Copy(string id, string prefab)
+        {
+            var holder = new GameObject("CoopWorkshop");
+            holder.SetActive(false);
+            var o = Raw(id, prefab, holder.transform);
+            if (o)
+            {
+                Strip(o, _ => false);
+                o.transform.SetParent(null);
+                o.SetActive(true);
+            }
+            Object.Destroy(holder);
+            return o;
+        }
+
+        private static GameObject Raw(string id, string prefab, Transform holder)
+        {
+            var real = Items.Find(id);
+            if (real) return Object.Instantiate(real.gameObject, holder);
+            var o = SaveGameManager.Instance.CreateSaveableObject(prefab, new Vector3(0f, -50f, 0f));
+            if (o) o.transform.SetParent(holder);
+            return o;
         }
 
         private static Avatar Make(byte id)
@@ -332,7 +387,7 @@ namespace SparkCoop.Sync
             var animator = root.GetComponent<Animator>();
             animator.runtimeAnimatorController = hero._animator.runtimeAnimatorController;
             animator.applyRootMotion = false;
-            animator.fireEvents = false;
+            root.AddComponent<HeroSounds>().Hero = a;
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             _animators.Add(animator);
 
@@ -346,6 +401,13 @@ namespace SparkCoop.Sync
             light.SetActive(true);
             a.Light = light.GetComponent<Light>();
             a.Light.enabled = false;
+
+            var feet = new GameObject("Feet").AddComponent<SphereCollider>();
+            feet.isTrigger = true;
+            feet.radius = 0.1f;
+            feet.transform.SetParent(root.transform, false);
+            feet.transform.localPosition = Vector3.down * 1000f;
+            a.Feet = feet;
 
             root.transform.SetParent(null);
             root.transform.position = hero.transform.position;
@@ -363,12 +425,8 @@ namespace SparkCoop.Sync
             holder.SetActive(false);
             try
             {
-                if (id != "")
-                {
-                    var real = Items.Find(id);
-                    o = real ? Object.Instantiate(real.gameObject, holder.transform) : SaveGameManager.Instance.CreateSaveableObject(prefab, new Vector3(0f, -50f, 0f));
-                    if (o && !real) o.transform.SetParent(holder.transform);
-                }
+                if (id != "") o = Raw(id, prefab, holder.transform);
+                if (slot == 1 || slot == 2) a.Swings[slot] = HeroSounds.SwingOf(o ? o.GetComponent<Weapon>() : null);
                 if (o)
                 {
                     var lamp = o.GetComponent<Lamp>();
@@ -390,6 +448,7 @@ namespace SparkCoop.Sync
                 }
                 if (slot == 0)
                 {
+                    a.Armor = armor ? armor.SkillType : SkillType.None;
                     var preset = SaveGameManager.Instance.GetCharacterPreset(heroClass);
                     PlayerHead.SelectHead(a.Heads, heroClass, a.Hair, armor, preset, JsonUtility.FromJson<CharacterAppearance>(appearance));
                 }

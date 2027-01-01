@@ -14,13 +14,12 @@ namespace SparkCoop.Sync
 {
     /// <summary>
     /// Everybody who stands must be at the campfire, then all rest at the same time. The fallen are
-    /// brought there at 1 health and rest too. They get up together, once everybody has chosen to. The host
+    /// brought there at 1 health and rest too. They get up together, once everybody has chosen to. The host can
+    /// switch both off: then those who are near rest while the others go on, and everybody gets up alone. The host
     /// saves when its own rest is over, and again when the last guest is done.
     /// </summary>
     internal sealed class Rest : Module
     {
-        private const float Radius = 10f;
-
         /// <summary>Host: guests who are still resting.</summary>
         private static readonly HashSet<byte> _waitFor = new HashSet<byte>();
         /// <summary>Host: guests on their way to the campfire between two levels.</summary>
@@ -93,6 +92,14 @@ namespace SparkCoop.Sync
                 Session.Send(Session.Begin(Msg.RestDone), Session.HostId);
             }
             if (!place || _resting) return;
+            var hero = MainChar.Instance;
+            if (!Rules.Has(Rule.NearFire) && !Downed.IsDown && (hero.transform.position - place.transform.position).sqrMagnitude > Rules.Near * Rules.Near)
+            {
+                // Too far away to rest with them.
+                if (Session.IsHost) { WaitForGuests(); _savePending = true; }
+                else { CoopMod.Get<Records>().SendMine(); Session.Send(Session.Begin(Msg.RestDone), Session.HostId); }
+                return;
+            }
             UserInterface.Instance.HideAllDialogs();
             place._isSafeSleeping = safe;
             place.GetDangerLevel();
@@ -233,7 +240,7 @@ namespace SparkCoop.Sync
         {
             private static bool Prefix()
             {
-                if (!CoopMod.InWorld || _go || UserInterface.Instance.GrimoireScreen.IsReading) return true;
+                if (!CoopMod.InWorld || _go || !Rules.Has(Rule.AgreeToWake) || UserInterface.Instance.GrimoireScreen.IsReading) return true;
                 if (_onScreen && !_leaving) Agree(!_mine);
                 return false;
             }
@@ -246,14 +253,13 @@ namespace SparkCoop.Sync
         {
             private static bool Prefix(SleepingPlace __instance)
             {
-                if (!CoopMod.InWorld) return true;
-                var at = __instance.transform.position;
-                var missing = Avatars.All.Where(a => a.Root && !a.Down && (a.Hidden || (a.Position - at).sqrMagnitude > Radius * Radius)).Select(a => Session.NameOf(a.Id)).ToArray();
-                if (missing.Length == 0) return true;
-                UserInterface.Instance.HeroSpeech.SaySpeech("We rest together. Not here yet: " + string.Join(", ", missing) + ".");
-                return false;
+                return !CoopMod.InWorld || !Rules.Has(Rule.NearFire) || Avatars.AllNear(__instance.transform.position, "We rest together.");
             }
         }
+
+        /// <summary>The game wants some time between two rests. Somebody who has fallen does not have to wait for that.</summary>
+        [HarmonyPatch(typeof(MainChar), nameof(MainChar.HasRestCooldown))]
+        private static class NoWaitForFallen { private static void Postfix(ref bool __result) { if (__result && CoopMod.InWorld && Avatars.All.Any(a => a.Down)) __result = false; } }
 
         [HarmonyPatch(typeof(SleepingPlace), nameof(SleepingPlace.StartSleep)), RequiredPatch("resting together")]
         private static class Start

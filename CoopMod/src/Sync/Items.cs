@@ -33,6 +33,8 @@ namespace SparkCoop.Sync
         private static readonly Dictionary<string, Leaving> _leaving = new Dictionary<string, Leaving>(), _settling = new Dictionary<string, Leaving>();
         private static readonly List<Made> _made = new List<Made>();
         private static float _next;
+        /// <summary>Host: the keys of those who set a trap. What it catches is theirs.</summary>
+        public static readonly Dictionary<string, string> TrapOwners = new Dictionary<string, string>();
 
         public override void Init()
         {
@@ -44,7 +46,7 @@ namespace SparkCoop.Sync
 
         public override void WorldReady()
         {
-            _owner.Clear(); _leaving.Clear(); _settling.Clear(); _made.Clear();
+            _owner.Clear(); _leaving.Clear(); _settling.Clear(); _made.Clear(); TrapOwners.Clear();
             _mine = Carried();
             if (Session.IsHost) foreach (string id in _mine.Keys) _owner[id] = Session.HostId;
         }
@@ -246,7 +248,7 @@ namespace SparkCoop.Sync
                 var item = o.GetComponent<HandItem>();
                 if (!item) return;
                 if (item is Armor && item.ShellObject) { item.ShellObject.SetActive(true); item.OriginalObject.SetActive(false); }
-                if (item is Trap trap) { trap.IsOwnTrap = false; if (trap.IsDeactivated) trap.SetCollapsedVisual(); }
+                if (item is Trap trap) { if (trap.IsOwnTrap) TrapOwners[data.Id] = Session.Player(from)?.Key; trap.IsOwnTrap = false; if (trap.IsDeactivated) trap.SetCollapsedVisual(); }
                 item.EnablePhysics(loose, usable);
             });
         }

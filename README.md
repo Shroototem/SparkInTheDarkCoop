@@ -8,15 +8,16 @@ A co-op multiplayer mod for [Spark in the Dark](https://store.steampowered.com/a
 | ![Two players](docs/images/together.jpg)<br>**Explore together.** Creatures, loot, doors and bodies are shared. | ![Fallen player](docs/images/fallen.jpg)<br>**Death.** You drop your weapon and shield, and come back when the others rest. |
 
 - Players can join or leave at any time, and get their hero back when they return.
-- Up to 8 players.
-- Other players have a faint outline, and an arrow points to those off screen.
+- Up to 8 players. Only Steam friends can join, or friends of friends if the host allows it.
+- The pause menu shows who is playing. Everybody can vote there to pause the game, and the host can kick players and change the co-op settings.
+- Other players have their name above them and a faint outline, and an arrow points to those off screen.
 - At a campfire everybody rests together.
 - Only the host saves: the world and every player's hero.
 - If everybody falls, you go back to the last campfire (Explorer) or the run ends (Survivor).
 
 ## Install
 
-Every player needs the game, MelonLoader 0.7 and the same build of the mod.
+Every player needs the game, MelonLoader 0.7 and the same version of the mod. You get a warning if the host has another one.
 
 1. Install MelonLoader into the game.
 2. Build the mod (see below) and put `SparkInTheDarkCoop.dll` in the game's `Mods` folder.
@@ -36,6 +37,6 @@ The mod ends up in `CoopMod/Output`. If the game is not in the default Steam fol
 
 ## Status
 
-Early, made for game version 0.4.0.5. Tested with up to three players on one PC, mostly in the first level. Back up your saves.
+Early, made for game version 0.4.0.5. Tested with up to four players on one PC, mostly in the first level. Joining through Steam is not tested yet. Back up your saves.
 
 This is an unofficial fan project and contains no game files.

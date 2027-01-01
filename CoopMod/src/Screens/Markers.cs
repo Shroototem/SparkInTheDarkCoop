@@ -4,18 +4,22 @@ using SparkCoop.Core;
 using SparkCoop.Flow;
 using SparkCoop.Net;
 using SparkCoop.Sync;
+using UI;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.UI;
+using Avatar = SparkCoop.Sync.Avatar;
 
 namespace SparkCoop.Screens
 {
-    /// <summary>A faint outline around the other players, and a small arrow at the edge of the screen for those who are not in view.</summary>
+    /// <summary>The names of the other players above their heads, a faint outline around them, and a small arrow at the edge of the screen for those who are not in view.</summary>
     internal sealed class Markers : Module
     {
         /// <summary>The outline from the outside in: distance in pixels at 1080 lines, and strength. A line with a little glow.</summary>
         private static readonly Vector2[] Rings = { new Vector2(6f, 0.012f), new Vector2(4.5f, 0.03f), new Vector2(3f, 0.06f), new Vector2(1.6f, 0.2f) };
-        private const float ArrowSize = 32f;
+        private const float ArrowSize = 32f, NameSize = 20f;
+        /// <summary>Players can walk through each other. This close, an outline would look like the local hero's own.</summary>
+        private const float Inside = 0.7f;
 
         /// <summary>How bright they look, compared to the strengths above. Chosen by the user.</summary>
         private const float Outline = 0.5f, ArrowEdge = 0.75f, ArrowBlack = 0.75f;
@@ -27,8 +31,10 @@ namespace SparkCoop.Screens
         private struct Part { public Renderer Renderer; public int Materials; }
 
         private static readonly Dictionary<byte, Image> _arrows = new Dictionary<byte, Image>();
+        private static readonly Dictionary<byte, Text> _names = new Dictionary<byte, Text>();
         private static readonly Dictionary<byte, Part[]> _bodies = new Dictionary<byte, Part[]>();
-        private static readonly List<Part> _visible = new List<Part>();
+        private static readonly List<Part> _visible = new List<Part>(), _own = new List<Part>();
+        private static Part[] _hero = new Part[0];
         private static Sprite _arrowEdge, _arrowBlack;
         private static GameObject _root;
         private static RawImage _picture;
@@ -39,23 +45,27 @@ namespace SparkCoop.Screens
 
         public override void Init() => Camera.onPostRender += AfterCamera;
 
-        private static bool Wanted => CoopMod.InWorld && Lobby.Curtain == null && MainChar.Instance && Avatars.All.Any();
+        private static bool Wanted => CoopMod.InWorld && Lobby.Curtain == null && MainChar.Instance && Avatars.All.Any() && !UserInterface.Instance.ScoreScreen.gameObject.activeSelf && !PauseMenu.Covers;
 
         public override void WorldClosing()
         {
             _bodies.Clear();
-            foreach (var a in _arrows.Values) if (a) Object.Destroy(a.gameObject);
-            _arrows.Clear();
+            foreach (byte id in _names.Keys.Concat(_arrows.Keys).ToArray()) Forget(id);
             if (_root) _root.SetActive(false);
         }
 
-        public override void PlayerLeft(PlayerInfo player)
+        public override void PlayerLeft(PlayerInfo player) => Forget(player.Id);
+
+        private static void Forget(byte id)
         {
-            _bodies.Remove(player.Id);
-            if (!_arrows.TryGetValue(player.Id, out var arrow)) return;
-            if (arrow) Object.Destroy(arrow.gameObject);
-            _arrows.Remove(player.Id);
+            _bodies.Remove(id);
+            if (_arrows.TryGetValue(id, out var arrow) && arrow) Object.Destroy(arrow.gameObject);
+            if (_names.TryGetValue(id, out var name) && name) Object.Destroy(name.gameObject);
+            _arrows.Remove(id);
+            _names.Remove(id);
         }
+
+        private static Part[] PartsOf(GameObject body) => body.GetComponentsInChildren<Renderer>().Where(r => r is SkinnedMeshRenderer || r is MeshRenderer).Select(r => new Part { Renderer = r, Materials = r.sharedMaterials.Length }).ToArray();
 
         public override void LateUpdate()
         {
@@ -66,7 +76,8 @@ namespace SparkCoop.Screens
             if (_root.activeSelf != show) _root.SetActive(show);
             if (!Wanted || Time.unscaledTime < _nextBodies) return;
             _nextBodies = Time.unscaledTime + 0.5f;
-            foreach (var a in Avatars.All) if (a.Root) _bodies[a.Id] = a.Root.GetComponentsInChildren<Renderer>().Where(r => r is SkinnedMeshRenderer || r is MeshRenderer).Select(r => new Part { Renderer = r, Materials = r.sharedMaterials.Length }).ToArray();
+            foreach (var a in Avatars.All) if (a.Root) _bodies[a.Id] = PartsOf(a.Root);
+            _hero = PartsOf(MainChar.Instance.gameObject);
         }
 
         private static void AfterCamera(Camera camera)
@@ -84,13 +95,17 @@ namespace SparkCoop.Screens
             _draw.SetRenderTarget(_edge);
             _draw.ClearRenderTarget(false, true, Color.clear);
             _visible.Clear();
+            _own.Clear();
+            bool marked = Rules.Has(Rule.Markers);
+            var hero = MainChar.Instance.transform.position;
             foreach (var a in Avatars.All)
             {
                 if (!a.Root) continue;
                 var at = camera.WorldToViewportPoint(a.Position + Vector3.up);
                 bool here = a.Root.activeInHierarchy && !a.Hidden && _bodies.ContainsKey(a.Id);
-                Point(a.Id, at, here);
-                if (here && InView(at, 0.25f)) foreach (var part in _bodies[a.Id]) if (part.Renderer && part.Renderer.enabled && part.Renderer.gameObject.activeInHierarchy) _visible.Add(part);
+                Name(a, camera, here);
+                Point(a.Id, at, here && marked);
+                if (here && marked && InView(at, 0.25f) && (Downed.IsDown || (a.Position - hero).sqrMagnitude > Inside * Inside)) AddShown(_bodies[a.Id], _visible);
             }
             foreach (var ring in Rings)
                 for (int i = 0; i < 8; i++)
@@ -98,9 +113,16 @@ namespace SparkCoop.Screens
                     float angle = i * Mathf.PI / 4f, far = ring.x * scale * 2f;
                     Body(camera, new Vector2(Mathf.Cos(angle) * far / Screen.width, Mathf.Sin(angle) * far / Screen.height), ring.y * Linear(Outline));
                 }
-            // The body itself stays as it is.
+            // The body itself stays as it is, and so does the local hero in front of or behind it.
+            if (_visible.Count > 0) AddShown(_hero, _own);
+            _visible.AddRange(_own);
             Body(camera, Vector2.zero, 0f);
             Graphics.ExecuteCommandBuffer(_draw);
+        }
+
+        private static void AddShown(Part[] parts, List<Part> to)
+        {
+            foreach (var part in parts) if (part.Renderer && part.Renderer.enabled && part.Renderer.gameObject.activeInHierarchy) to.Add(part);
         }
 
         private static bool InView(Vector3 at, float margin) => at.z > 0f && at.x > -margin && at.x < 1f + margin && at.y > -margin && at.y < 1f + margin;
@@ -125,6 +147,29 @@ namespace SparkCoop.Screens
             return _flats[strength] = new Material(Shader.Find("Unlit/Texture")) { mainTexture = dot, hideFlags = HideFlags.HideAndDontSave };
         }
 
+        // ---------------------------------------------------------------- names
+
+        private static void Name(Avatar a, Camera camera, bool here)
+        {
+            if (!_names.TryGetValue(a.Id, out var name) || !name)
+            {
+                name = _names[a.Id] = Overlay.Label("Name", 20, TextAnchor.LowerCenter, _root.transform);
+                name.horizontalOverflow = HorizontalWrapMode.Overflow;
+                name.verticalOverflow = VerticalWrapMode.Overflow;
+                name.rectTransform.sizeDelta = Vector2.zero;
+            }
+            // Above the head, also when they lie on the floor.
+            var at = camera.WorldToViewportPoint(a.Down ? a.Hair.position + Vector3.up * 0.4f : a.Position + Vector3.up * 2.05f);
+            bool visible = here && InView(at, 0.05f);
+            if (name.gameObject.activeSelf != visible) name.gameObject.SetActive(visible);
+            if (!visible) return;
+            string text = Session.NameOf(a.Id);
+            if (name.text != text) name.text = text;
+            int size = Mathf.RoundToInt(NameSize * Screen.height / 1080f);
+            if (name.fontSize != size) name.fontSize = size;
+            name.rectTransform.anchoredPosition = new Vector2(Mathf.Round((at.x - 0.5f) * Screen.width), Mathf.Round((at.y - 0.5f) * Screen.height));
+        }
+
         // ---------------------------------------------------------------- arrows
 
         private static void Point(byte id, Vector3 at, bool here)
@@ -147,7 +192,7 @@ namespace SparkCoop.Screens
             arrow.rectTransform.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(way.y, way.x) * Mathf.Rad2Deg);
         }
 
-        private static Image Picture(string name, Transform parent, Sprite sprite, Color color)
+        internal static Image Picture(string name, Transform parent, Sprite sprite, Color color)
         {
             var image = new GameObject(name, typeof(Image)).GetComponent<Image>();
             image.transform.SetParent(parent, false);
@@ -160,7 +205,21 @@ namespace SparkCoop.Screens
         private static void Stretch(RectTransform r) { r.anchorMin = Vector2.zero; r.anchorMax = Vector2.one; r.offsetMin = r.offsetMax = Vector2.zero; }
 
         /// <summary>A slim arrowhead with a notch, pointing right: only the line around it, or all of it.</summary>
-        private static Sprite DrawArrow(bool filled)
+        private static Sprite DrawArrow(bool filled) => Draw(p =>
+        {
+            float d = ToArrow(new Vector2(p.x, Mathf.Abs(p.y))) - 0.04f;
+            return filled ? d : Mathf.Abs(d);
+        });
+
+        private static Sprite _check;
+        public static Sprite Check => _check ? _check : _check = Draw(p =>
+        {
+            Vector2 left = new Vector2(-0.7f, 0f), low = new Vector2(-0.2f, -0.5f), high = new Vector2(0.75f, 0.6f);
+            return Mathf.Min(ToLine(p, left, low), ToLine(p, low, high)) - 0.07f;
+        });
+
+        /// <summary>White where the distance is small, with a soft edge. The picture goes from -1 to 1 both ways.</summary>
+        private static Sprite Draw(System.Func<Vector2, float> distance)
         {
             const int size = 96;
             const float soft = 0.06f;
@@ -169,8 +228,7 @@ namespace SparkCoop.Screens
                 for (int x = 0; x < size; x++)
                 {
                     var p = new Vector2(x + 0.5f, y + 0.5f) / size * 2f - Vector2.one;
-                    float d = ToArrow(new Vector2(p.x, Mathf.Abs(p.y))) - 0.04f;
-                    float v = Mathf.Clamp01(1f - ((filled ? d : Mathf.Abs(d)) - 0.07f) / soft);
+                    float v = Mathf.Clamp01(1f - (distance(p) - 0.07f) / soft);
                     t.SetPixel(x, y, new Color(1f, 1f, 1f, v * v));
                 }
             t.Apply();

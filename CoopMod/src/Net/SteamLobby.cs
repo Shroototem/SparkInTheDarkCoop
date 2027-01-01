@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using SparkCoop.Core;
 using Management;
 using SparkCoop.Flow;
@@ -8,7 +9,8 @@ namespace SparkCoop.Net
 {
     /// <summary>
     /// A Steam lobby is what makes "Join Game" and invites appear in the Steam overlay. It only tells a
-    /// friend whom to connect to; the game itself runs over <see cref="SteamTransport"/>.
+    /// friend whom to connect to; the game itself runs over <see cref="SteamTransport"/>. It is never public:
+    /// Steam lets in friends of those who are inside and those they invite, and the host's settings can narrow that.
     /// </summary>
     internal sealed class SteamLobby : Module
     {
@@ -50,6 +52,26 @@ namespace SparkCoop.Net
         {
             if (!Session.IsHost || !_ready) return;
             _created.Set(SteamMatchmaking.CreateLobby(ELobbyType.k_ELobbyTypeFriendsOnly, Session.MaxPlayers));
+        }
+
+        /// <summary>Host: may this player join? Friends always; friends of other players, if the host allows it, when Steam let them into the lobby.</summary>
+        public static bool MayJoin(CSteamID player)
+        {
+            if (SteamFriends.HasFriend(player, EFriendFlags.k_EFriendFlagImmediate)) return true;
+            var lobby = CoopMod.Get<SteamLobby>()._lobby;
+            return Rules.Has(Rule.FriendsOfFriends) && lobby.IsValid() && Enumerable.Range(0, SteamMatchmaking.GetNumLobbyMembers(lobby)).Any(i => SteamMatchmaking.GetLobbyMemberByIndex(lobby, i) == player);
+        }
+
+        private int _told = -1;
+
+        /// <summary>Host: "Join Game" is only offered by Steam while joining is possible.</summary>
+        public override void Update()
+        {
+            if (!Session.IsHost || !Open) { _told = -1; return; }
+            bool open = Session.PlayerCount < Settings.PlayerLimit.Value && (Lobby.Phase < Phase.Loading || Rules.Has(Rule.JoinWhilePlaying));
+            if (_told == (open ? 1 : 0)) return;
+            _told = open ? 1 : 0;
+            SteamMatchmaking.SetLobbyJoinable(_lobby, open);
         }
 
         public override void SessionEnded() => Leave();

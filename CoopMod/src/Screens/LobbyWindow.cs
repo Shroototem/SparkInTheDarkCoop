@@ -26,6 +26,8 @@ namespace SparkCoop.Screens
         private static GameObject _panel, _buttonTemplate;
         private static Transform _rows, _buttons;
         private static Text _title, _note;
+        private static Color _gold;
+        private static readonly Color Warning = new Color(0.847f, 0.314f, 0.235f);
         private static bool _choosingSave, _typing;
         private static string _drawn, _address;
 
@@ -68,6 +70,7 @@ namespace SparkCoop.Screens
             _buttons = page.LoadBtn.transform.parent;
             _title = _panel.transform.Find("Title").GetComponent<Text>();
             _note = page.SaveFolderPathText;
+            _gold = _title.color;
             _buttonTemplate = Object.Instantiate(page.LoadBtn.gameObject, _panel.transform);
             _buttonTemplate.SetActive(false);
             Object.DestroyImmediate(page.SaveDeletionConfirmation.gameObject);
@@ -91,9 +94,11 @@ namespace SparkCoop.Screens
 
         public static void Tick()
         {
+            // After the game's own page for a finished game the menu shows up, and the lobby is still there.
+            if (Session.Active && _menu && _menu.MenuObj.activeInHierarchy) Open();
             if (!IsOpen || !_panel.activeSelf) { Listen(false); return; }
             var keyboard = Keyboard.current;
-            Listen(Session.State == SessionState.Offline);
+            Listen(Session.State == SessionState.Offline && Session.OtherVersion == null);
             if (keyboard != null)
             {
                 if (_typing && keyboard.ctrlKey.isPressed && keyboard.vKey.wasPressedThisFrame) _address = Clean(_address + GUIUtility.systemCopyBuffer);
@@ -128,14 +133,15 @@ namespace SparkCoop.Screens
         /// <summary>Everything that is on the page; it is drawn again when this changes.</summary>
         private static string Describe() => string.Join("|", new[]
         {
-            Session.State.ToString(), Notice, _address, _choosingSave.ToString(), Lobby.Phase.ToString(), CoopMod.Get<SteamLobby>().Open.ToString(),
+            Session.State.ToString(), Notice, Session.OtherVersion, Rules.Has(Rule.FriendsOfFriends).ToString(), _address, _choosingSave.ToString(), Lobby.Phase.ToString(), CoopMod.Get<SteamLobby>().Open.ToString(),
             // Reading the saves takes a moment, so that page is not drawn again for somebody's ping.
             _choosingSave ? "" : string.Join(",", Session.Players.Select(p => p.Name + p.PingMs / 10 + (Lobby.Seats.TryGetValue(p.Id, out var s) ? s.Ready + s.Hero + s.HasRecord : "")).ToArray()),
         });
 
         private static void Back()
         {
-            if (_choosingSave) _choosingSave = false;
+            if (Session.OtherVersion != null) Session.ForgetOtherVersion();
+            else if (_choosingSave) _choosingSave = false;
             else if (Session.State == SessionState.Offline) Close();
             else if (Session.IsHost && Lobby.Phase == Phase.ChooseHero) Lobby.BackToLobby();
         }
@@ -147,12 +153,14 @@ namespace SparkCoop.Screens
             Clear(_rows);
             Clear(_buttons);
             _note.text = Notice ?? "";
+            _title.color = _gold;
             if (PatchLoader.Problem != null)
             {
                 _title.text = "CO-OP";
                 _note.text = PatchLoader.Problem;
                 Button("Close", Close);
             }
+            else if (Session.OtherVersion != null) DrawWarning();
             else if (Session.State == SessionState.Offline)
             {
                 _title.text = "CO-OP";
@@ -166,10 +174,25 @@ namespace SparkCoop.Screens
             else if (Session.State == SessionState.Connecting)
             {
                 _title.text = "CONNECTING...";
-                Button("Cancel", () => Session.Leave());
+                Button("Cancel", () => { Session.Leave(); Notice = null; });
             }
             else if (_choosingSave) DrawSaves();
             else DrawParty();
+        }
+
+        /// <summary>Different versions of the mod don't understand all of each other's messages.</summary>
+        private static void DrawWarning()
+        {
+            string theirs = Session.OtherVersion;
+            bool older = Version.TryParse(theirs, out var host) && host < new Version(CoopMod.Version);
+            bool same = theirs == CoopMod.Version;
+            _title.text = same ? "WARNING: NOT THE SAME BUILD OF THE MOD" : older ? "WARNING: THE HOST'S MOD IS OUTDATED" : "WARNING: YOUR MOD IS OUTDATED";
+            _title.color = Warning;
+            _note.text = "";
+            Centered(Row("Things will most likely break unless " + (same ? "both update!" : older ? "the host updates!" : "you update!"), (same ? "The version number is the same, but one of you has a newer build." : older ? "The host needs version " + CoopMod.Version + " of the mod to play together." : "You need version " + theirs + " of the mod to play together.")), 32, 24, Warning);
+            Centered(Row("The host has version " + theirs, "You have version " + CoopMod.Version), 24, 24, Overlay.Light);
+            Button("Go Back", Session.ForgetOtherVersion);
+            Button("Join Anyway", () => Notice = Session.JoinAnyway());
         }
 
         private static void DrawParty()
@@ -199,7 +222,7 @@ namespace SparkCoop.Screens
                 if (SaveGameSystem.HasAnySaveFile()) Button("Load Save", () => _choosingSave = true);
             }
             else if (Notice == null) _note.text = "The host chooses a new game or a saved one.";
-            if (Session.IsHost && CoopMod.Get<SteamLobby>().Open) Button("Invite", () => CoopMod.Get<SteamLobby>().Invite());
+            if ((Session.IsHost || Rules.Has(Rule.FriendsOfFriends)) && CoopMod.Get<SteamLobby>().Open) Button("Invite", () => CoopMod.Get<SteamLobby>().Invite());
             Button("Leave", () => { Session.Leave(); Notice = null; });
         }
 
@@ -252,6 +275,26 @@ namespace SparkCoop.Screens
             return row;
         }
 
+        /// <summary>Big text in the middle of its box, instead of a list entry.</summary>
+        private static void Centered(LoadGameItem row, int title, int description, Color color)
+        {
+            var area = (RectTransform)row.Title.transform.parent;
+            area.anchoredPosition = Vector2.zero;
+            area.sizeDelta = new Vector2(0f, 90f);
+            foreach (var t in new[] { row.Title, row.Description })
+            {
+                t.alignment = TextAnchor.MiddleCenter;
+                t.resizeTextForBestFit = false;
+                t.horizontalOverflow = HorizontalWrapMode.Overflow;
+                t.verticalOverflow = VerticalWrapMode.Overflow;
+                t.color = color;
+            }
+            row.Title.fontSize = title;
+            row.Description.fontSize = description;
+            row.Title.rectTransform.anchoredPosition = new Vector2(0f, 18f);
+            row.Description.rectTransform.anchoredPosition = new Vector2(0f, -18f);
+        }
+
         private static void Button(string label, Action action)
         {
             var button = Object.Instantiate(_buttonTemplate, _buttons);
@@ -260,7 +303,7 @@ namespace SparkCoop.Screens
             OnClick(button.GetComponent<Button>(), action);
         }
 
-        private static void OnClick(Button button, Action action)
+        internal static void OnClick(Button button, Action action)
         {
             button.onClick = new Button.ButtonClickedEvent();
             button.onClick.AddListener(() =>
@@ -275,7 +318,9 @@ namespace SparkCoop.Screens
         [HarmonyPatch(typeof(StartMenu), nameof(StartMenu.Start)), RequiredPatch("main menu")]
         private static class MenuOpened
         {
-            private static void Postfix(StartMenu __instance)
+            private static void Prefix(out bool __state) => __state = Game.GameCompleted;
+
+            private static void Postfix(StartMenu __instance, bool __state)
             {
                 _menu = __instance;
                 _panel = null;
@@ -285,7 +330,7 @@ namespace SparkCoop.Screens
                 foreach (var c in button.GetComponentsInChildren<LocalizedText>(true)) Object.DestroyImmediate(c);
                 button.GetComponentInChildren<Text>(true).text = "Co-op";
                 OnClick(button.GetComponent<Button>(), Open);
-                if (Session.Active || Notice != null) Open();
+                if (!__state && (Session.Active || Notice != null)) Open();
             }
         }
 

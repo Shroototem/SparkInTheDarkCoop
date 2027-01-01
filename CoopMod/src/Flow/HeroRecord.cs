@@ -22,6 +22,19 @@ namespace SparkCoop.Flow
 
         public static string PrefabOf(SaveableObject o) => string.IsNullOrEmpty(o.PrefabName) ? o.name : o.PrefabName;
 
+        /// <summary>One step more damaged, by the game's own steps: whole, light, heavy. False when it can't get worse.</summary>
+        public bool Worsen(out ItemData worse)
+        {
+            const string field = "\"Durability\":";
+            worse = this;
+            var wear = JsonUtility.FromJson<HandItem.ItemSaveData>(Save).Durability;
+            int at = Save.IndexOf(field + "{", System.StringComparison.Ordinal);
+            if (at < 0 || wear.InitialValue <= 0f || wear.CurrentValue <= wear.InitialValue * 0.25f) return false;
+            wear.CurrentValue = wear.InitialValue * (wear.CurrentValue > wear.InitialValue * 0.75f ? 0.75f : 0.25f);
+            worse.Save = Save.Substring(0, at) + field + JsonUtility.ToJson(wear) + Save.Substring(Save.IndexOf('}', at) + 1);
+            return true;
+        }
+
         public void Write(NetWriter w) { w.String(Id); w.String(Prefab); w.String(Save); }
         public static ItemData Read(NetReader r) => new ItemData { Id = r.String(), Prefab = r.String(), Save = r.String() };
     }
@@ -43,6 +56,30 @@ namespace SparkCoop.Flow
 
         /// <summary>The host sees where they stand; the record itself is only sent now and then.</summary>
         public void StandAt(Vector3 at) { Data.PlayerPosition = at; Player = JsonUtility.ToJson(Data); }
+
+        /// <summary>They left while they were down, in an abyss if also hidden. What the others do meanwhile changes nothing about it.</summary>
+        public Sync.HeroFlags Fallen;
+
+        /// <summary>What the last death damaged, to tell the player. Not part of the save.</summary>
+        public string[] Damaged = new string[0];
+
+        /// <summary>
+        /// Host: the game damages some things of a hero who comes back after death (MainChar.ApplyExplorerRessurectionPenalty).
+        /// The same for a guest's, while only the record of them exists, so that it is part of the save the game makes then.
+        /// </summary>
+        public void DamageAfterDeath()
+        {
+            var damaged = new List<string>();
+            var left = Enumerable.Range(0, Items.Count).Where(i => Data.InventoryItems.Contains(Items[i].Id) && Items[i].Worsen(out _)).ToList();
+            for (int n = Game.Mode == GameMode.Story ? 0 : Game.Mode == GameMode.Nightmare ? 2 : 1; n > 0 && left.Count > 0; n--)
+            {
+                int i = left[Random.Range(0, left.Count)];
+                left.Remove(i);
+                if (Items[i].Worsen(out var worse)) Items[i] = worse;
+                damaged.Add(worse.Id);
+            }
+            Damaged = damaged.ToArray();
+        }
 
         /// <summary>The local hero as it is now.</summary>
         public static HeroRecord Capture()
@@ -69,6 +106,7 @@ namespace SparkCoop.Flow
             inner.String(Key); inner.String(PlayerName); inner.String(Level); inner.String(Player); inner.String(General);
             inner.VarUInt((uint)Items.Count);
             foreach (var item in Items) item.Write(inner);
+            inner.Byte((byte)Fallen);
             w.Packed(inner.Buffer, inner.Length);
         }
 
@@ -78,6 +116,8 @@ namespace SparkCoop.Flow
             r = new NetReader(data, 0, data.Length);
             var record = new HeroRecord { Key = r.String() ?? "", PlayerName = r.String(), Level = r.String(), Player = r.String(), General = r.String() };
             for (uint n = r.VarUInt(); n > 0; n--) record.Items.Add(ItemData.Read(r));
+            // Older saves end here.
+            if (r.Remaining > 0) record.Fallen = (Sync.HeroFlags)r.Byte();
             if (record.Data == null) throw new NetReadException("no hero in the record");
             return record;
         }

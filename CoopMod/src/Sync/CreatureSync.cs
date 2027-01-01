@@ -6,6 +6,7 @@ using System.Reflection;
 using Creatures;
 using HandItems;
 using HarmonyLib;
+using UI;
 using Management;
 using SparkCoop.Core;
 using SparkCoop.Net;
@@ -60,6 +61,8 @@ namespace SparkCoop.Sync
             Session.On(Msg.CreatureSpawned, OnSpawned);
             Session.On(Msg.CreatureCall, OnCall);
             Session.On(Msg.Noise, OnNoise);
+            Session.On(Msg.CreatureBled, OnBled);
+            Session.On(Msg.TrapCredit, OnTrapCredit);
         }
 
         public override void WorldReady()
@@ -144,7 +147,7 @@ namespace SparkCoop.Sync
                 float distance = float.MaxValue;
                 foreach (var g in guests)
                 {
-                    float d = (g.Motion.Latest - at).sqrMagnitude;
+                    float d = (Watching.EyesOf(g) - at).sqrMagnitude;
                     if (d < Range * Range) here |= 1 << g.Id;
                     distance = Mathf.Min(distance, d);
                 }
@@ -457,7 +460,72 @@ namespace SparkCoop.Sync
                 return true;
             }
 
-            private static void Postfix(Creature __instance, Hit __state) => EndHit(__instance, __state);
+            private static void Postfix(Creature __instance, CharacterBase enemyChar, DamageType __result, Hit __state, MethodBase __originalMethod)
+            {
+                EndHit(__instance, __state);
+                if (__result <= DamageType.None || !CoopMod.InWorld || !MainChar.Instance || enemyChar != MainChar.Instance.Character || !_byCreature.TryGetValue(__instance, out var l)) return;
+                var w = Session.Begin(Msg.CreatureBled);
+                w.UInt(l.Id);
+                w.Byte((byte)((int)__result | (__originalMethod.GetParameters()[1].ParameterType == typeof(Bolt) ? 4 : 0)));
+                Session.Send(w);
+            }
+        }
+
+        /// <summary>Another player hit a creature: the blood and the sound of it.</summary>
+        private static void OnBled(byte from, NetReader r)
+        {
+            if (!CoopMod.InWorld || !_all.TryGetValue(r.UInt(), out var l) || !l.Creature) return;
+            int bits = r.Byte();
+            var type = (DamageType)(bits & 3);
+            var c = l.Creature;
+            bool bolt = (bits & 4) != 0;
+            if (bolt) Fights.Landed(from);
+            var friend = Avatars.Of(from);
+            if (friend == null || !c.BloodPoint || (c.transform.position - Camera.main.transform.position).sqrMagnitude > 900f) return;
+            if (bolt)
+            {
+                if (!c.MakeSkeletonDustEffect(c.BloodPoint.position)) EffectsManager.Instance.MakeBloodEffect(type, c.BloodPoint.position, c);
+                SoundManager.Instance.PlayEffectBodyBolt(c.BloodPoint.position, false);
+                return;
+            }
+            // Their weapon exists here too, hidden. The game takes the sound and the direction from it.
+            var weapon = Items.Find(friend.Ids[1])?.GetComponent<Weapon>();
+            if (weapon && !weapon.gameObject.activeInHierarchy) weapon.transform.position = friend.Position + Vector3.up;
+            c.MakeBloodEffect(type, weapon ? weapon : MainChar.Instance.RightHandPoint.GetComponent<Weapon>());
+        }
+
+        /// <summary>Host: a creature steps on a trap that a guest has set. The guest learns from it, like the host does from their own.</summary>
+        [HarmonyPatch(typeof(Creature), nameof(Creature.Damaged), typeof(Trap), typeof(bool))]
+        private static class TrapOfGuest
+        {
+            private static void Prefix(Creature __instance, out float __state) => __state = __instance.IsDead ? 0f : Health(__instance)?.CurrentValue ?? 0f;
+
+            private static void Postfix(Creature __instance, Trap trap, float __state)
+            {
+                if (!Session.IsHost || !CoopMod.InWorld || __state <= 0f || !_byCreature.TryGetValue(__instance, out var l) || !(Items.IdOf(trap) is string id) || !Items.TrapOwners.TryGetValue(id, out string key)) return;
+                var owner = Session.Players.FirstOrDefault(p => p.Key == key && !p.IsLocal && p.HasWorld);
+                var health = Health(__instance);
+                float part = (__state - health.CurrentValue) / Mathf.Max(1f, health.MaxValue);
+                if (owner == null || part <= 0f) return;
+                var w = Session.Begin(Msg.TrapCredit);
+                w.UInt(l.Id);
+                w.Float(part);
+                w.Bool(health.CurrentValue <= 0f);
+                Session.Send(w, owner.Id);
+            }
+        }
+
+        private static void OnTrapCredit(byte from, NetReader r)
+        {
+            if (!Session.IsGuest || !CoopMod.InWorld || !_all.TryGetValue(r.UInt(), out var l) || !l.Creature) return;
+            var hero = MainChar.Instance;
+            var c = l.Creature;
+            float part = r.Float();
+            if ((hero.Character.GetSkill(SkillType.KnowTraps) ?? hero.Character.GetSkill(SkillType.KnowTrapDisaming)) != null) hero.LevelUpTraps(20f * part);
+            if (hero.IsPlayerAvailableWallsDoors(c.ControlPoint.position)) UI.UserInterface.Instance.HeroSpeech.SaySpeech(LocalizationManager.Instance.GetText("speech_creature_in_trap"), UI.Priority.Low);
+            if (!r.Bool()) return;
+            Bestiary.Instance.IncrementKilledCount(c.Character.CharacterName);
+            Necropolis.Instance.CurrentHero.AddKilledCreature(c.Character, CreatureDeathType.Trap);
         }
 
         [HarmonyPatch, RequiredPatch("fighting together")]
@@ -718,7 +786,7 @@ namespace SparkCoop.Sync
 
         /// <summary>Ladders, ropes and level exits freeze every creature in the game for one player.</summary>
         [HarmonyPatch(typeof(Game), nameof(Game.FreezeCreatures)), RequiredPatch("creatures")]
-        private static class NoFreezing { private static bool Prefix() => !Session.Active; }
+        private static class NoFreezing { private static bool Prefix() => !Session.Active || Flow.Lobby.LevelEnds || (Flow.PauseVote.Applying && Session.IsHost); }
 
         // ---------------------------------------------------------------- noise
 

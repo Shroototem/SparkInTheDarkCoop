@@ -4,17 +4,35 @@ Target: Spark in the Dark, Early Access 0.4.0.5, Unity 2022.3 Mono, MelonLoader 
 
 ## Scope and stopping point
 
-**First build: multiplayer that works, nothing else.** In it: lobby, character select and ready-up, new game or load save, host-only saves with everyone's data, drop-in/drop-out, and the syncing of heroes, creatures, combat, items and world objects.
+**First build (1.0.0): multiplayer that works, nothing else.** In it: lobby, character select and ready-up, new game or load save, host-only saves with everyone's data, drop-in/drop-out, and the syncing of heroes, creatures, combat, items and world objects.
 
-**Then stop.** When that build runs with two copies playing together, it is installed and handed over. No further work until the user has tested it; what comes next is decided from what they find.
+**Then stop.** When a build runs with the test copies playing together, it is installed and handed over. No further work until the user has tested it; what comes next is decided from what they find.
 
-Not included, on purpose: chat, passwords, votes, creature scaling, extra settings, test suites. The only settings are the player name, the port, the last address and the id by which a host recognises a returning player.
+Not included, on purpose: chat, passwords, creature scaling, test suites. The settings are the player name, the port, the last address, the id by which a host recognises a returning player, what the host chose on the co-op settings page, and in which save the host has fallen.
+
+## Version numbers
+
+Decided by the user, `first.middle.last`: the last number goes up for small bug fixes, the middle one for added features, the first one for bigger changes. It stands in `Core/CoopMod.cs` and in the project file. **It only changes when the mod is pushed to GitHub**, never for a build in between: until the next push it stays at the last pushed one. The second push stayed at 1.0.0 as well (decided by the user). When the messages between the players change, `Session.Protocol` goes up instead, so that two different builds with the same number still get the warning.
+
+The host tells its version before anything else. If it is not the same as the player's, joining stops and a red warning shows both versions: things will most likely break unless the older one is updated. The player can go back or join anyway. The pushed 1.0.0 does not know this warning; it only says that the versions differ. A different version of the game itself is always refused.
+
+| Version | What it brought |
+|---|---|
+| 1.0.0 | Multiplayer |
+| | Co-op settings, lobby list with kick, names, version warning, watching others while fallen, sounds and effects of other players, Dream Catcher, level summary and ending for everybody |
+| | The item damage guests get when everybody has fallen is saved at once, like the host's |
+| | Settings page: every line shows at any resolution, and no names or outlines shine through menus |
+| | Whoever falls into an abyss stays down there until the others rest, instead of lying at the edge |
+| | Whoever leaves while fallen is still fallen when they come back, until the next rest they are there for; the same holds for a host who leaves and loads the save again |
+| | 15 seconds before the game is over when those who still stood are gone |
+| | Vote to pause, in the pause menu |
 
 ## Decisions from the user
 
 - MelonLoader mod; everything we make stays in this project folder.
 - No UPnP code in the mod. The host opens the port themselves, so hosting is a plain TCP port (7777 unless changed).
 - **Joining through Steam.** Friends join from the Steam overlay (Shift+Tab, Join Game), in the lobby and in the middle of play. Joining by address stays as the fallback.
+- **Who can join:** Steam friends of the host, or also friends of the other players if the host allows it. Never public.
 - **The co-op screens belong to the game.** A Co-op button in the main menu opens a page made from the game's own art and fonts. No overlay menu on a key.
 - **Only the host saves.** The host keeps the world. Guests write no save files.
 - **The host's save holds every player's full record**: hero, stats, skills, inventory and gear, buffs, notes, recipes, last position. A returning player gets their record back from the host.
@@ -48,13 +66,35 @@ The main menu gets a Co-op button. Phases, owned by the host and sent to everyon
 3. `Loading`: the host makes or loads the world and sends it as soon as it has settled (about 2.5 s after the level appears).
 4. `Playing`: the host plays; each guest appears about 3 s after the world arrived.
 
+## Pause menu
+
+`Screens/PauseMenu`. At the top right everybody sees who is in the game, with their delay, or "Joining" until they are in the world; nothing else replaces the delay. A red skull beside the name marks the fallen, and a green check mark, always left of it, those who have voted to pause. The host has a Kick button beside each of the others. Somebody who was kicked can join again, unless the settings below prevent it.
+
+**Vote to pause (decided by the user).** The button is right of the LOBBY title, so the list below can grow without moving it. Nobody has to be down for it: it is there so that people can do something else for a while. The world stops when everybody in it has agreed, the fallen too, and goes on when everybody has agreed to that (`Flow/PauseVote`). The button's text does not change with the votes. It is the game's own pause (`Game.SetGamePause`), switched on for everybody at once; the host counts. Joining and leaving work meanwhile.
+
+Only the host has the button "Co-op settings". The page is a copy of the game's own settings page. `Flow/Rules` keeps the choices in the host's mod settings and tells everybody at once:
+
+| Setting | Usual | When switched |
+|---|---|---|
+| Who can join | Steam friends | or friends of friends, who then also see the Invite button |
+| Player limit | 8 | 2 to 8 |
+| Players can join while the game is running | on | off: only in the lobby and while choosing heroes |
+| Show outlines and arrows for other players | on | names stay |
+| All players must be near the campfire to rest | on | off: those within 10 m rest, the others go on playing |
+| All players must agree to leave the campfire | on | off: everybody gets up alone |
+| All players must be near the exit to go to the next level | on | off: anybody can take the exit for all |
+| Fallen players drop their weapon and shield | on | |
+| Players can hurt each other | off | |
+
+Whoever joins through Steam is checked by the host itself: a friend, or, with friends of friends, somebody Steam let into the lobby. Joining by address knows no friends: it is open to whoever has the address.
+
 ## Drop in, drop out
 
 Players can join or leave at any moment, in the lobby, while choosing heroes, while loading or in the middle of play. Nobody else stops or has to agree.
 
 - **Join in progress:** connect from the main menu. A player with a record in this world gets that hero back at their last position (at the level start if the party is on another level, or next to a teammate if that spot is no longer safe). A new player picks a character on the game's own screen and appears beside the host. The world is sent in one piece; changes made while they load are queued for them and applied right after.
 - **Leave** (menu, quitting, crash or lost connection): the avatar disappears, creatures hunting that hero pick another target, and the ready check no longer counts them. The host keeps the last record and what they carried stays with it.
-- **Come back:** same as joining in progress; the host recognises them.
+- **Come back:** same as joining in progress; the host recognises them. Whoever left while fallen is fallen again, in the same place (`HeroRecord.Fallen`). **Decided by the user:** what the others do while somebody is away changes nothing for them. They get up at the first rest they are in the game for, not at one they missed, and the save remembers it. The only exception: they are brought to the level where the others are, and lie beside the host there. When everybody in the game has fallen, all of them stand again at the last save.
 - **The host leaves:** the world runs on the host's machine, so the session ends. The host's game saves first when it can, guests are told why and return to the main menu.
 - Someone who joins while others are still choosing heroes takes part in the ready check; someone who joins during loading waits for the world like everybody else.
 
@@ -74,7 +114,11 @@ The host builds the game's own `GameData` in memory (level 1: about 1,975 object
 
 ## World changes
 
-`Sync/Objects` finds every door, lock, container, switch, gate, bridge, hidden door, breakable, lamp, trap, mannequin, forge and quest socket when a level is ready, and watches their state. A change that did not come from the network is sent; the host passes it on. The receiver uses the game's own way to show it (the door swings, the chest opens). An applied change is taken as the known state, so it is never echoed.
+`Sync/Objects` finds every door, lock, container, switch, gate, bridge, hidden door, breakable, lamp, trap, mannequin, forge and quest socket when a level is ready, and watches their state. A change that did not come from the network is sent; the host passes it on. The receiver uses the game's own way to show it (the door swings, the chest opens). An applied change is taken as the known state, so it is never echoed. Training dummies are watched the same way.
+
+`Sync/Footing`: pressure plates and floors with spikes react to every player. Nothing is sent for it: each game knows where the others stand and lets its own plates and spikes run. Each player's own game decides whether the spikes hurt them.
+
+A trap remembers who set it (`Items.TrapOwners`, on the host). When a creature steps on a guest's trap, that guest gets the experience and the kill.
 
 ## Items
 
@@ -82,9 +126,11 @@ The host builds the game's own `GameData` in memory (level 1: about 1,975 object
 
 ## Players
 
-`Sync/Avatars` shows another player's hero: a copy of the doll the game uses for the inventory picture, with everything but its looks removed, dressed with copies of the real items, plus a passive `CharacterBase` that creatures can hunt. Position and direction go out 10 times a second, only while they change, and are shown a moment late, so they are smooth (`MotionBuffer`). `AnimLink` makes the animator follow with events only: an animation started, a switch flipped, another weapon stance, another steering direction. Blending in between is done by the other game's own animator. Armour brings an unused skeleton with the same bone names; its bones are renamed on avatars, or the animator would move those instead of the body. The hero's animation scripts act on the local hero, so they are switched off for avatars.
+`Sync/Avatars` shows another player's hero: a copy of the doll the game uses for the inventory picture, with everything but its looks removed, dressed with copies of the real items, plus a passive `CharacterBase` that creatures can hunt. Position and direction go out 10 times a second, only while they change, and are shown a moment late, so they are smooth (`MotionBuffer`). `AnimLink` makes the animator follow with events only: an animation started, a switch flipped, another weapon stance, another steering direction. Blending in between is done by the other game's own animator. Armour brings an unused skeleton with the same bone names; its bones are renamed on avatars, or the animator would move those instead of the body. The hero's animation scripts act on the local hero, so they are switched off for avatars. The events inside the animations do run there: `HeroSounds` plays steps and swings from them, so no message is needed for a sound.
 
-**Finding each other (decided by the user).** `Screens/Markers` draws a faint white line with a little glow around the other players, over everything, so it shows in full darkness. Players out of view get a small arrow at the edge of the screen, black inside with a white edge around it, so it shows on dark and light ground. Strength, compared to the first version: outline 50%, the arrow's edge 75%, its inside 75% black. Nothing is sent for this. The outline is drawn with a shader that ignores the colours stored in the models: weapons are marked red there where blood and poison go. It is drawn only for players in view, about 0.6 ms per frame each, and not while another camera is on, such as at a campfire.
+`Sync/Fights`: a shot or a throw is one message with its start and speed, and the others see it fly until it hits something; the real item follows when it lies still. Who hits a creature tells the others how hard, for the blood and the sound. If the host allows it, players can hurt each other: the attacker's game sees the hit, the victim's game takes off armour and applies it; a shield or weapon held up towards the blow stops it.
+
+**Finding each other (decided by the user).** Everybody sees the names of the others above their heads, in the light white of the game's texts. `Screens/Markers` also draws a faint white line with a little glow around the other players, over everything, so it shows in full darkness. Players out of view get a small arrow at the edge of the screen, black inside with a white edge around it, so it shows on dark and light ground. Strength, compared to the first version: outline 50%, the arrow's edge 75%, its inside 75% black. Names, outlines and arrows are hidden behind the pause menu and its settings pages. Nobody has an outline on their own hero: it is cut out of the picture, and a player who stands inside another one gets none for that moment. Nothing is sent for this. The outline is drawn with a shader that ignores the colours stored in the models: weapons are marked red there where blood and poison go. It is drawn only for players in view, about 0.6 ms per frame each, and not while another camera is on, such as at a campfire.
 
 ## Creatures
 
@@ -103,11 +149,15 @@ The host builds the game's own `GameData` in memory (level 1: about 1,975 object
 
 ## Rules of play
 
-- The world never pauses in co-op; an open menu only stops your own hero.
-- Level change: when anyone takes the exit, everyone goes. Everybody gets the game's rest at the campfire between the levels.
+- An open menu only stops your own hero. The world pauses only when everybody agrees, see Pause menu.
+- Level change: all who stand must be within 10 metres of the exit; whoever tries it alone is told who is missing. Fallen players come along. Then everybody sees their own summary of the level, the host goes on, and all get the game's rest at the campfire between the levels. After the last level everybody sees the game's own page for it, and then the lobby again.
 - Difficulty and path (Explorer / Survivor) are the host's choice, or come from the host's save.
 
-**Campfire (decided by the user).** Resting needs every living player within 10 metres of the campfire. Then all of them rest together and the host saves: that is the save point. Fallen players are brought to the fire at 1 health and rest with the others: they can use everything on the campfire screen, heal like the others, and have to agree before everybody gets up.
+**Campfire (decided by the user).** Resting needs every living player within 10 metres of the campfire. Then all of them rest together and the host saves: that is the save point. Fallen players are brought to the fire at 1 health and rest with the others: they can use everything on the campfire screen, heal like the others, and have to agree before everybody gets up. The game's waiting time between two rests does not count while somebody is fallen.
+
+**Watching.** Four seconds after falling, the camera goes to a player who still stands (`Sync/Watching`); a click moves on to the next one. Ears and light go along, and the host sends the creatures of that area.
+
+**Dream Catcher.** As in the game: who dies with one wakes up at their last campfire with half their health and keeps everything. Creatures stay where they are, because the others may be fighting them.
 
 **Death (decided by the user).**
 
@@ -119,7 +169,11 @@ The host builds the game's own `GameData` in memory (level 1: about 1,975 object
 | Others rest at a campfire | rest too, from 1 health, without poison or other short debuffs | the same |
 | Everyone is down | all go back to the host's last save (without one, the level starts over) | the run ends, the save is deleted, everybody is back in the lobby |
 
-The same holds for the host's hero. Someone who falls into the abyss or dies in a crawl tunnel lies at the last safe spot, so they can be reached. Weapon and shield fall out of the hands like in the game's own death; those of someone who falls into the abyss are lost.
+**When those who stood are gone (decided by the user).** If the last one standing falls, it is over at once. If they left or lost the connection instead, or a fallen host loads the world without anybody else, a countdown of 15 seconds comes first (`Downed.IsItOver`). In that time the fallen can leave through the pause menu and nothing is lost, pause to wait, or somebody can come back. A host who leaves while fallen is still fallen when they load that save again: the mod's settings remember the save and when it was made, and the next save at a campfire ends it.
+
+The same holds for the host's hero. **Abyss (decided by the user):** the body falls in and stays down there, out of sight; the next rest brings the player to the campfire like every other fallen player. Only the saved position is the last firm ground, so that nobody who loads or joins again starts in the abyss. Someone who dies in a crawl tunnel lies where they went in. Weapon and shield fall out of the hands like in the game's own death; those of someone who falls into the abyss are lost.
+
+**Damaged items.** As in the game, going back to the last save after everybody has fallen damages things they carry: none on Story, one on Normal, two on Nightmare, for each player. For guests the host does this in their records (`HeroRecord.DamageAfterDeath`) before the game makes its own save, so it is never undone. A single player who falls and comes back at a campfire gets no damage.
 
 ## Code layout
 
@@ -127,8 +181,10 @@ The same holds for the host's hero. Someone who falls into the abyss or dies in 
 
 - `Core`: mod entry, modules, settings, patch loader, log.
 - `Net`: messages, wire format, session, TCP and Steam transports, Steam lobby.
-- `Flow`: lobby and level flow (`Lobby`), sending and loading a world (`WorldTransfer`), reading levels ahead (`LevelPreload`), player records in the host's save (`Records`, `HeroRecord`).
-- `Screens`: the Co-op page (`LobbyWindow`), curtain, ready list and hints (`Overlay`), outline and arrows for the other players (`Markers`).
-- `Sync`: `Avatars`, `AnimLink`, `MotionBuffer`, `Downed`, `Rest`, `CreatureSync`, `Items`, `Objects`.
+- `Flow`: lobby and level flow (`Lobby`), sending and loading a world (`WorldTransfer`), reading levels ahead (`LevelPreload`), player records in the host's save (`Records`, `HeroRecord`), what the host allows (`Rules`), pausing together (`PauseVote`).
+- `Screens`: the Co-op page (`LobbyWindow`), curtain, ready list and hints (`Overlay`), names, outline and arrows for the other players (`Markers`), player list and settings page in the pause menu (`PauseMenu`).
+- `Sync`: `Avatars`, `AnimLink`, `HeroSounds`, `MotionBuffer`, `Downed`, `Watching`, `Rest`, `CreatureSync`, `Bodies`, `Fights`, `Items`, `Objects`, `Footing`.
 
 `CoopMod/build.sh` builds the mod. `CoopMod/tools/Publicizer` is a step of that build.
+
+**No build on GitHub (decided by the user).** Building needs the game's own files, and nothing made from them may be published, not even stand-ins with only names and signatures. The mod is built on a PC that has the game.

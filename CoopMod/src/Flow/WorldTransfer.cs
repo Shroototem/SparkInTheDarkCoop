@@ -34,6 +34,7 @@ namespace SparkCoop.Flow
             public CharacterClass Class;
             public Vector3 HostAt;
             public bool AfterDeath;
+            public string[] Damaged = new string[0];
         }
 
         private static Snapshot _snapshot;
@@ -87,8 +88,14 @@ namespace SparkCoop.Flow
             else { w.String(seat.Hero); w.Byte((byte)seat.Class); w.String(seat.Look); }
             // The campfire between two levels is in a closed room. The way on starts where the host stood before.
             var rest = UserInterface.Instance.SleepingScreen;
-            w.Vec3(rest.gameObject.activeSelf ? rest.OriginalPlayerPosition : TransitionWay.Instance && TransitionWay.Instance.Camera.enabled ? LevelManager.Instance.StartLevelPoint.position : MainChar.Instance.transform.position);
+            w.Vec3(rest.gameObject.activeSelf ? rest.OriginalPlayerPosition : TransitionWay.Instance && TransitionWay.Instance.Camera.enabled ? LevelManager.Instance.StartLevelPoint.position : Downed.InAbyss ? Downed.SafeSpot : MainChar.Instance.transform.position);
             w.Bool(afterDeath);
+            if (afterDeath)
+            {
+                var damaged = record != null ? record.Damaged : new string[0];
+                w.VarUInt((uint)damaged.Length);
+                foreach (string id in damaged) w.String(id);
+            }
             Log.Info("World", $"Sending the world to {player.Name}: {world.StaticObjectStates.Keys.Count + world.DynamicObjects.Count} objects, {w.Length / 1024} KB.");
             Session.Send(w, player.Id);
             player.HasWorld = true;
@@ -106,6 +113,8 @@ namespace SparkCoop.Flow
             else { s.Hero = r.String(); s.Class = (CharacterClass)r.Byte(); s.Look = r.String(); }
             s.HostAt = r.Vec3();
             s.AfterDeath = r.Bool();
+            if (s.AfterDeath) s.Damaged = new string[r.VarUInt()];
+            for (int i = 0; i < s.Damaged.Length; i++) s.Damaged[i] = r.String();
             _snapshot = s;
             _started = Time.realtimeSinceStartup;
 
@@ -218,7 +227,7 @@ namespace SparkCoop.Flow
             Try("recipes", SaveGameSystem.SanitizeLoadedRecipes);
             Try("creatures", Generator.BoostCreaturesConstitutionByTier);
             if (s.Record != null && s.Record.Level != s.World.LevelData.LevelName) Try("old items", () => inventory.DestroyNeedlessItems());
-            if (s.AfterDeath && s.Record != null) Try("damage", MainChar.Instance.ApplyExplorerRessurectionPenalty);
+            if (s.Damaged.Length > 0) Try("damage", () => TellDamage(s.Damaged));
             // Containers, armour and equipment settle over the first frames.
             for (int i = 0; i < 10; i++) yield return null;
             // The host went on to another level in the meantime; that one is on its way.
@@ -227,11 +236,23 @@ namespace SparkCoop.Flow
             if (!CoopMod.Session.IsGuest) yield break;
             Game.IsPlayerControlLocked = false;
             Lobby.Curtain = null;
+            bool otherLevel = s.Record != null && s.Record.Level != s.World.LevelData.LevelName;
+            // Back at the last save after everybody has fallen, all stand. On another level they lie beside the host, not in an abyss.
+            var fallen = s.Record == null || s.AfterDeath ? HeroFlags.None : otherLevel ? s.Record.Fallen & HeroFlags.Down : s.Record.Fallen;
+            Downed.StillFallen = fallen;
             CoopMod.OpenWorld();
             // Between two levels the game lets a hero rest; the host does the same right now.
             var fire = LevelManager.Instance.InitialSleepingPlace;
-            if (fire && s.Record != null && !s.AfterDeath && s.Record.Level != s.World.LevelData.LevelName) Try("rest", () => UserInterface.Instance.SleepingScreen.Show(fire, initialRestOnLevel: true));
+            if (fire && otherLevel && !s.AfterDeath && fallen == HeroFlags.None) Try("rest", () => UserInterface.Instance.SleepingScreen.Show(fire, initialRestOnLevel: true));
             Log.Info("World", $"In the world {Time.realtimeSinceStartup - _started:F1} s after it arrived.");
+        }
+
+        /// <summary>The game's own words for what a death damaged.</summary>
+        private static void TellDamage(string[] ids)
+        {
+            var ui = UserInterface.Instance;
+            var names = ids.Select(Items.Find).Where(o => o).Select(o => LocalizationManager.Instance.GetText(o.GetComponent<HandItem>().ItemName)).ToArray();
+            if (names.Length > 0) ui.BottomNotificationPanel.Show(UIHelper.GetColoredText(LocalizationManager.Instance.GetText("damaged_items"), ui.NegativeColor) + " " + string.Join(", ", names), ui.DarkColor);
         }
 
         private static void GiveItems(HeroRecord record)

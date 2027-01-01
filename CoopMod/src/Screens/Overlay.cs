@@ -37,8 +37,11 @@ namespace SparkCoop.Screens
             Show(_party.gameObject, party != null);
             if (party != null && _party.text != party) _party.text = party;
 
-            Show(_hint.gameObject, Hint != null && CoopMod.InWorld && curtain == null);
-            if (Hint != null && _hint.text != Hint) _hint.text = Hint;
+            string hint = CoopMod.InWorld && curtain == null ? string.Join("\n", new[] { Hint, PauseVote.Hint }.Where(h => h != null).ToArray()) : "";
+            Show(_hint.gameObject, hint != "");
+            if (_hint.text != hint) _hint.text = hint;
+            // Above the list of keys in the pause menu.
+            if (hint != "") _hint.rectTransform.anchoredPosition = new Vector2(0f, PauseMenu.Covers ? 240f : 190f);
         }
 
         private static string Party()
@@ -80,10 +83,10 @@ namespace SparkCoop.Screens
             Place(_hint.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 190f), new Vector2(1400f, 120f));
         }
 
-        private static Text Label(string name, int size, TextAnchor anchor)
+        public static Text Label(string name, int size, TextAnchor anchor, Transform parent = null)
         {
             var text = new GameObject(name, typeof(Text), typeof(Shadow)).GetComponent<Text>();
-            text.transform.SetParent(_root.transform, false);
+            text.transform.SetParent(parent ? parent : _root.transform, false);
             text.font = GameFont;
             text.fontSize = size;
             text.color = Light;
@@ -92,7 +95,7 @@ namespace SparkCoop.Screens
             return text;
         }
 
-        private static void Place(RectTransform r, Vector2 min, Vector2 max, Vector2 pivot, Vector2 at, Vector2 size)
+        public static void Place(RectTransform r, Vector2 min, Vector2 max, Vector2 pivot, Vector2 at, Vector2 size)
         {
             if (!r.parent) r.SetParent(_root.transform, false);
             r.anchorMin = min; r.anchorMax = max; r.pivot = pivot; r.anchoredPosition = at; r.sizeDelta = size;

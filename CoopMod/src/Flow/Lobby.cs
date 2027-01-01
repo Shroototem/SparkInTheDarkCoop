@@ -6,6 +6,7 @@ using Management;
 using MelonLoader;
 using SparkCoop.Core;
 using SparkCoop.Net;
+using SparkCoop.Sync;
 using UI;
 using UI.Screens;
 using UnityEngine;
@@ -53,6 +54,7 @@ namespace SparkCoop.Flow
             Session.On(Msg.HeroChosen, (from, r) => Choose(from, r.String(), (CharacterClass)r.Byte(), r.String()));
             Session.On(Msg.SetReady, (from, r) => SetReady(from, r.Bool()));
             Session.On(Msg.LevelChange, OnLevelChange);
+            Session.On(Msg.LevelDone, (from, r) => OnLevelDone());
             Session.On(Msg.RunEnded, (from, r) => { if (Session.IsGuest) LetGoOfWorld(r.String()); });
         }
 
@@ -309,6 +311,7 @@ namespace SparkCoop.Flow
             if (CharacterSelection.Instance) CharacterSelection.Instance.CharacterScreen.SetActive(false);
             Game.GameCompleted = false;
             Game.LoadSaveAfterDeath = false;
+            Downed.StillFallen = _save != null && Downed.FellIn(_save.FilePath) ? HeroFlags.Down : HeroFlags.None;
             if (_save == null)
             {
                 Game.LoadingType = LoadingType.NewGame;
@@ -365,6 +368,7 @@ namespace SparkCoop.Flow
             }
             var w = Session.Begin(Msg.LevelChange);
             w.Bool(keepHeroes);
+            w.Bool(next == "");
             Session.Send(w);
         }
 
@@ -377,17 +381,34 @@ namespace SparkCoop.Flow
                 // A guest took the exit: the host's game goes, and with it everybody.
                 string level = r.String();
                 // Not while the host rests: what they carry lies at the campfire and would stay behind.
-                if (CoopMod.InWorld && !UserInterface.Instance.SleepingScreen.gameObject.activeSelf) (Object.FindObjectsOfType<Actions.NextLevelAction>().FirstOrDefault(a => (a.ManualLevelName ?? "") == level) ?? new GameObject("CoopExit").AddComponent<Actions.NextLevelAction>()).GotoNextLevel();
+                if (CoopMod.InWorld && !Downed.Dreaming && !UserInterface.Instance.SleepingScreen.gameObject.activeSelf) (Object.FindObjectsOfType<Actions.NextLevelAction>().FirstOrDefault(a => (a.ManualLevelName ?? "") == level) ?? new GameObject("CoopExit").AddComponent<Actions.NextLevelAction>()).GotoNextLevel();
                 return;
             }
             bool keepHero = r.Bool();
+            // After the last level the main menu shows the game's page for it.
+            Game.GameCompleted = r.Bool();
             if (!CoopMod.InWorld) return;
+            Downed.EndDream();
             if (keepHero) CoopMod.Get<Records>().SendMine();
             LetGoOfWorld(keepHero ? "Travelling..." : "Everybody has fallen.\nBack to the last campfire...");
         }
 
+        /// <summary>Guest: the host looks at the score of this level; here is this player's own.</summary>
+        private static void OnLevelDone()
+        {
+            var ui = UserInterface.Instance;
+            if (!Session.IsGuest || !CoopMod.InWorld || ui.SleepingScreen.gameObject.activeSelf || ui.ScoreScreen.gameObject.activeSelf) return;
+            ui.HideAllDialogs();
+            ui.GameMenu.SetActive(false);
+            MainChar.Instance.Character.RemoveAllDebuffs();
+            MainChar.Instance.ActionZone.ResetActiveObjects();
+            ui.ScoreScreen.Show();
+            ui.ScoreScreen.Hint.text = "Waiting for the host to go on.";
+        }
+
         private static void LetGoOfWorld(string curtain)
         {
+            UserInterface.Instance.ScoreScreen.gameObject.SetActive(false);
             Session.HoldWorldMessages();
             CoopMod.CloseWorld();
             Curtain = curtain;
@@ -403,6 +424,7 @@ namespace SparkCoop.Flow
         public IEnumerator AllFallen()
         {
             bool final = Game.Path == GamePath.Survivor;
+            Downed.Forget();
             if (final)
             {
                 const string text = "Everybody has fallen.\nThis journey is over.";
@@ -480,6 +502,7 @@ namespace SparkCoop.Flow
         {
             private static bool Prefix(Actions.NextLevelAction __instance)
             {
+                LevelEnds = CoopMod.Session.IsHost;
                 if (!CoopMod.Session.IsGuest) return true;
                 var w = Session.Begin(Msg.LevelChange);
                 w.String(__instance.ManualLevelName ?? "");
@@ -487,7 +510,27 @@ namespace SparkCoop.Flow
                 UserInterface.Instance.HideControls();
                 return false;
             }
+
+            private static void Postfix()
+            {
+                if (LevelEnds && CoopMod.InWorld && UserInterface.Instance.ScoreScreen.gameObject.activeSelf) Session.Send(Session.Begin(Msg.LevelDone));
+                LevelEnds = false;
+            }
         }
+
+        /// <summary>Host: the level is over, and like in the game its creatures stop.</summary>
+        public static bool LevelEnds { get; private set; }
+
+        [HarmonyPatch(typeof(Actions.NextLevelAction), nameof(Actions.NextLevelAction.Activate)), RequiredPatch("level change")]
+        private static class LeaveTogether
+        {
+            private static bool Prefix(Actions.NextLevelAction __instance) =>
+                !CoopMod.InWorld || !Rules.Has(Rule.NearExit) || Avatars.AllNear(__instance.transform.position, "We go on together.");
+        }
+
+        /// <summary>The host goes on from the score, and everybody with them.</summary>
+        [HarmonyPatch(typeof(ScoreScreen), nameof(ScoreScreen.OnSpace)), RequiredPatch("level change")]
+        private static class HostGoesOn { private static bool Prefix() => !CoopMod.Session.IsGuest; }
 
         [HarmonyPatch(typeof(LevelManager), nameof(LevelManager.LoadNextLevel)), RequiredPatch("level change")]
         private static class NextLevel
@@ -533,8 +576,8 @@ namespace SparkCoop.Flow
         [HarmonyPatch(typeof(LoadingScreen), nameof(LoadingScreen.ShowContinueHint)), RequiredPatch("level change")]
         private static class GoOn { private static void Postfix(LoadingScreen __instance) { if (CoopMod.Session.Active) __instance._isContinueRequested = true; } }
 
-        /// <summary>The world goes on while somebody has a menu open.</summary>
+        /// <summary>The world goes on while somebody has a menu open. Only all together can stop it.</summary>
         [HarmonyPatch(typeof(Game), nameof(Game.ApplyPauseState)), RequiredPatch("no pausing")]
-        private static class NoPause { private static bool Prefix() => !CoopMod.Session.Active; }
+        private static class NoPause { private static bool Prefix() => !CoopMod.Session.Active || PauseVote.Applying; }
     }
 }

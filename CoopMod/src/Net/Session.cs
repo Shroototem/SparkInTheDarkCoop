@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using SparkCoop.Core;
+using SparkCoop.Flow;
 using UnityEngine;
 
 namespace SparkCoop.Net
@@ -31,7 +32,8 @@ namespace SparkCoop.Net
     /// </summary>
     public sealed class Session : ITransportEvents
     {
-        public const ushort Protocol = 7;
+        /// <summary>Goes up when the messages change. The version number only changes when the mod is published, so builds in between are told apart by this.</summary>
+        public const ushort Protocol = 11;
         public const byte HostId = 0;
         public const byte All = 255;
         public const byte FirstWorldMsg = 64;
@@ -62,6 +64,10 @@ namespace SparkCoop.Net
         public SessionState State { get; private set; }
         public byte LocalId { get; private set; } = All;
         public string EndReason { get; private set; }
+        /// <summary>Joining stopped because the host has this other version of the mod. The player may insist with <see cref="JoinAnyway"/>.</summary>
+        public string OtherVersion { get; private set; }
+        private Func<string> _again;
+        private bool _insist;
 
         public bool Active => State == SessionState.Hosting || State == SessionState.Guest;
         public bool IsHost => State == SessionState.Hosting;
@@ -126,13 +132,24 @@ namespace SparkCoop.Net
             error = error == null ? problem : error + " " + problem;
         }
 
-        public bool Join(string address, int defaultPort, out string error) => Join(new TcpTransport(defaultPort), address, out error);
+        public bool Join(string address, int defaultPort, out string error) => Join(() => new TcpTransport(defaultPort), address, out error);
 
-        public bool JoinSteam(ulong host, out string error) => Join(new SteamTransport(), host.ToString(), out error);
+        public bool JoinSteam(ulong host, out string error) => Join(() => new SteamTransport(), host.ToString(), out error);
 
-        private bool Join(ITransport transport, string address, out string error)
+        private bool Join(Func<ITransport> by, string address, out string error)
         {
-            error = null;
+            _insist = false;
+            _again = () => { Connect(by(), address, out string problem); return problem; };
+            return Connect(by(), address, out error);
+        }
+
+        /// <summary>The player has seen the warning about <see cref="OtherVersion"/>. Returns what went wrong, or null.</summary>
+        public string JoinAnyway() { _insist = true; return _again(); }
+        public void ForgetOtherVersion() => OtherVersion = null;
+
+        private bool Connect(ITransport transport, string address, out string error)
+        {
+            error = OtherVersion = null;
             if (State != SessionState.Offline) error = "Already in a session.";
             if (error != null || !transport.Connect(address, out error)) { transport.ShutdownSoon(); return false; }
             _transports.Add(transport);
@@ -165,6 +182,7 @@ namespace SparkCoop.Net
             // Handlers still see who they were and who was there.
             EndReason = reason;
             if (wasActive) Raise(Ended, reason);
+            else if (OtherVersion == null) Screens.LobbyWindow.Notice = reason; // Not let in: say why.
             State = SessionState.Offline;
             _peers.Clear();
             _players.Clear();
@@ -333,8 +351,8 @@ namespace SparkCoop.Net
             if (State != SessionState.Connecting) return;
             ushort protocol = r.UShort();
             string modVersion = r.String(), build = r.String();
-            if (protocol != Protocol) { End($"The host uses another version of the mod ({modVersion}, you have {CoopMod.Version})."); return; }
             if (build != CoopMod.GameBuild) { End("The host has another version of the game. Everyone needs the same one."); return; }
+            if (!_insist && (protocol != Protocol || modVersion != CoopMod.Version)) { OtherVersion = modVersion ?? "?"; End("The host has another version of the mod."); return; }
             var w = Begin(Msg.Hello);
             w.String(Settings.LocalName());
             w.String(Settings.PlayerKey.Value);
@@ -355,15 +373,15 @@ namespace SparkCoop.Net
                 string shared = key;
                 for (int n = 2; key == Settings.PlayerKey.Value || _players.Values.Any(p => p.Key == key); n++) key = shared + "+" + n;
             }
-            if (_players.Count >= MaxPlayers)
+            string why = WhyNot(peer);
+            if (why != null)
             {
-                string full = $"The lobby is full ({MaxPlayers} players).";
                 var no = Begin(Msg.Refuse);
-                no.String(full);
+                no.String(why);
                 SendRaw(peer, no.Buffer, no.Length);
                 Discard(no);
-                Log.Info("Session", $"Refused '{name}': {full}");
-                Drop(peer, full);
+                Log.Info("Session", $"Refused '{name}': {why}");
+                Drop(peer, why);
                 return;
             }
 
@@ -384,6 +402,27 @@ namespace SparkCoop.Net
             Send(joined, All, id);
             Log.Info("Session", $"'{player.Name}' joined as player {id}.");
             Raise(Joined, player);
+        }
+
+        /// <summary>The host's settings decide who gets in. Returns what the one who can't is told, or null.</summary>
+        private string WhyNot(Peer peer)
+        {
+            if (_players.Count >= Settings.PlayerLimit.Value) return $"The lobby is full ({Settings.PlayerLimit.Value} players).";
+            if (Lobby.Phase >= Phase.Loading && !Rules.Has(Rule.JoinWhilePlaying)) return "The game is already running, and the host does not let anybody join now.";
+            if (peer.Transport is SteamTransport && !SteamLobby.MayJoin(SteamTransport.PlayerOf(peer.Connection)))
+                return Rules.Has(Rule.FriendsOfFriends) ? "Only friends of the players can join." : "Only Steam friends of the host can join.";
+            return null;
+        }
+
+        /// <summary>Host: this player has to leave. They can come back unless the host's settings say otherwise.</summary>
+        public void Kick(byte id)
+        {
+            var peer = PeerOf(id);
+            if (!IsHost || peer == null) return;
+            var w = Begin(Msg.Goodbye);
+            w.String("The host removed you from the game.");
+            Send(w, id);
+            Drop(peer, "removed by the host");
         }
 
         private string UniqueName(string name)

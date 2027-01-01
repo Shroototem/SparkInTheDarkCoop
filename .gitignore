@@ -21,3 +21,7 @@ CoopMod/Output/
 .vs/
 .vscode/
 .idea/
+
+# Notes for the agent, only for this PC
+/AGENTS.md
+/CLAUDE.md

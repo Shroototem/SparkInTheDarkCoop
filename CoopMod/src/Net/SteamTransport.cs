@@ -50,6 +50,10 @@ namespace SparkCoop.Net
             catch (Exception e) { Log.Warn("Steam", "InitRelayNetworkAccess failed: " + e.Message); }
         }
 
+        /// <summary>Who is on the other end. Steam vouches for it.</summary>
+        public static CSteamID PlayerOf(int connection) =>
+            SteamNetworkingSockets.GetConnectionInfo(new HSteamNetConnection((uint)connection), out var info) ? info.m_identityRemote.GetSteamID() : CSteamID.Nil;
+
         public bool Listen(out string error)
         {
             error = null;

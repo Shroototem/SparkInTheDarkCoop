@@ -50,7 +50,12 @@ namespace SparkCoop.Flow
                 if (!p.IsLocal && Current.TryGetValue(p.Key, out var record) && Sync.Avatars.LastPosition(p.Id) is Vector3 at) record.StandAt(at);
         }
 
-        public override void PlayerLeft(PlayerInfo player) { if (Session.IsHost && CoopMod.InWorld) Safe.Run("last place", () => UpdatePlaces(new[] { player })); }
+        public override void PlayerLeft(PlayerInfo player)
+        {
+            if (!Session.IsHost || !CoopMod.InWorld) return;
+            Safe.Run("last place", () => UpdatePlaces(new[] { player }));
+            if (Sync.Avatars.Of(player.Id) is Sync.Avatar a && a.Down && Current.TryGetValue(player.Key, out var record)) record.Fallen = a.Flags & (Sync.HeroFlags.Down | Sync.HeroFlags.Hidden);
+        }
 
         /// <summary>
         /// A record is a few kilobytes, so it goes out when what they carry changed, once a minute for the rest,
@@ -138,6 +143,9 @@ namespace SparkCoop.Flow
             if (!CoopMod.Session.IsHost) return;
             foreach (var p in CoopMod.Session.Players)
                 if (!Current.ContainsKey(p.Key) && before.TryGetValue(p.Key, out var record)) Current[p.Key] = record;
+            if (Game.LoadSaveAfterDeath)
+                foreach (var p in CoopMod.Session.Players)
+                    if (!p.IsHost && Current.TryGetValue(p.Key, out var fallen)) Safe.Run("damage after death", fallen.DamageAfterDeath);
         }
 
         /// <summary>The game hands keys that lie nowhere to the hero. Keys other players carry are not lost.</summary>
@@ -149,6 +157,10 @@ namespace SparkCoop.Flow
 
         /// <summary>Guests write nothing; see also <see cref="WorldTransfer"/>.</summary>
         [HarmonyPatch(typeof(SaveGameSystem), nameof(SaveGameSystem.SaveGame)), RequiredPatch("no saving for guests")]
-        private static class NoSave { private static bool Prefix() => Sync.Rest.MaySave(); }
+        private static class NoSave
+        {
+            private static bool Prefix() => Sync.Rest.MaySave();
+            private static void Postfix() { if (CoopMod.Session.IsHost && Sync.Downed.IsDown) Sync.Downed.Remember(); }
+        }
     }
 }

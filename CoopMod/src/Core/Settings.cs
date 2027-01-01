@@ -3,7 +3,7 @@ using MelonLoader;
 
 namespace SparkCoop.Core
 {
-    /// <summary>Mod settings, stored by MelonLoader in UserData/MelonPreferences.cfg. Nothing about a world or a hero is kept here.</summary>
+    /// <summary>Mod settings, stored by MelonLoader in UserData/MelonPreferences.cfg. About worlds it only keeps in which one the host has fallen.</summary>
     internal static class Settings
     {
         private static MelonPreferences_Category _cat;
@@ -11,7 +11,8 @@ namespace SparkCoop.Core
         public static MelonPreferences_Entry<string> PlayerName;
         public static MelonPreferences_Entry<string> PlayerKey;
         public static MelonPreferences_Entry<int> Port;
-        public static MelonPreferences_Entry<string> LastAddress;
+        public static MelonPreferences_Entry<string> LastAddress, FallenIn;
+        public static MelonPreferences_Entry<int> Rules, PlayerLimit;
 
         public static void Init()
         {
@@ -20,6 +21,9 @@ namespace SparkCoop.Core
             PlayerKey = _cat.CreateEntry("PlayerKey", "", "Random id by which a host recognises you and gives you your hero back");
             Port = _cat.CreateEntry("Port", 7777, "TCP port used for hosting");
             LastAddress = _cat.CreateEntry("LastAddress", "", "Last address joined");
+            FallenIn = _cat.CreateEntry("FallenIn", "", "The save in which you have fallen as the host. Saving again, at a campfire, ends that");
+            Rules = _cat.CreateEntry("Rules", (int)Flow.Rules.Usual, "What the host set on the co-op page of the pause menu");
+            PlayerLimit = _cat.CreateEntry("PlayerLimit", Net.Session.MaxPlayers, "How many players the host lets in, with the host");
             if (string.IsNullOrEmpty(PlayerKey.Value))
             {
                 PlayerKey.Value = Guid.NewGuid().ToString("N");
