@@ -4,7 +4,7 @@
     <TargetFramework>net472</TargetFramework>
     <AssemblyName>SparkInTheDarkCoop</AssemblyName>
     <RootNamespace>SparkCoop</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <!-- Also what lets the mod use the game's private members at run time (Mono skips the check). -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Deterministic>true</Deterministic>

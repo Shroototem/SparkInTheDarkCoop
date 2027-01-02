@@ -64,7 +64,9 @@ namespace SparkCoop.Flow
         public override void Update()
         {
             float now = Time.realtimeSinceStartup;
-            if (!Session.IsGuest || !CoopMod.InWorld || now < _nextLook || !MainChar.Instance || MainChar.Instance.Character.IsDead) return;
+            if (!Session.IsGuest || !CoopMod.InWorld || now < _nextLook || !MainChar.Instance) return;
+            // The first one goes out even if they lie on the floor: the host may have gone on while they were loading, and waits for it.
+            if (MainChar.Instance.Character.IsDead && _lastItems != 0) return;
             _nextLook = now + LookEvery;
             int items = 17;
             foreach (var item in MainChar.Instance.Inventory.InventoryList) if (item) items = items * 31 + item.GetInstanceID();

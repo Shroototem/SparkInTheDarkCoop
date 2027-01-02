@@ -119,10 +119,9 @@ namespace SparkCoop.Sync
 
         private static void Done(byte id)
         {
-            _travelling.Remove(id);
-            bool waited = _waitFor.Remove(id);
+            bool waited = _travelling.Remove(id) | _waitFor.Remove(id);
             if (Session.IsHost && _agreed.Count > 0) CheckAgreed();
-            if (!waited || _waitFor.Count > 0 || !_savePending || _resting) return;
+            if (!waited || _waitFor.Count + _travelling.Count > 0 || !_savePending || _resting) return;
             _savePending = false;
             if (Session.IsHost && CoopMod.InWorld) SaveGameSystem.SaveGame(showNotification: false);
         }
@@ -143,7 +142,7 @@ namespace SparkCoop.Sync
                 return false;
             }
             if (!screen) Finished();
-            _savePending = CoopMod.InWorld && _waitFor.Count > 0;
+            _savePending = CoopMod.InWorld && _waitFor.Count + _travelling.Count > 0;
             return true;
         }
 

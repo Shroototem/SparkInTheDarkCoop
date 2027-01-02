@@ -20,7 +20,7 @@ namespace SparkCoop.Sync
 
         private static Avatar _friend;
         private static float _from;
-        private static Vector3 _ears, _light;
+        private static Vector3 _ears, _light, _earsAt, _lightAt;
         private static bool _choice;
 
         public static string Hint => _friend == null ? "" : "\nWatching " + Session.NameOf(_friend.Id) + (_choice ? ". Click to watch somebody else." : ".");
@@ -66,14 +66,14 @@ namespace SparkCoop.Sync
             if (!hero) { _friend = null; return; }
             var ears = hero.AudioListener.transform;
             var light = hero.DefaultPointLight.transform;
-            if (_friend == null) { _ears = ears.position - hero.transform.position; _light = light.position - hero.transform.position; }
+            if (_friend == null) { _ears = ears.position - hero.transform.position; _light = light.position - hero.transform.position; _earsAt = ears.localPosition; _lightAt = light.localPosition; }
             _friend = friend;
-            if (friend == null) { ears.position = hero.transform.position + _ears; light.position = hero.transform.position + _light; }
+            if (friend == null) { ears.localPosition = _earsAt; light.localPosition = _lightAt; }
             var target = friend != null ? friend.Root.transform : hero.transform;
             if (ExperimentalCamera.Instance) ExperimentalCamera.Instance.Player = target;
             // Lights are only on near the player.
-            foreach (var l in Object.FindObjectsOfType<StaticLightPoint>()) l._playerTransform = target;
-            foreach (var l in Object.FindObjectsOfType<StaticLampAction>()) l._playerTransform = target;
+            foreach (var l in Object.FindObjectsOfType<StaticLightPoint>(true)) l._playerTransform = target;
+            foreach (var l in Object.FindObjectsOfType<StaticLampAction>(true)) l._playerTransform = target;
             if (!Session.IsGuest) return;
             var w = Session.Begin(Msg.Watch);
             w.Byte(friend?.Id ?? Session.All);
@@ -93,6 +93,13 @@ namespace SparkCoop.Sync
                 return false;
             }
         }
+
+        /// <summary>A lamp that somebody switches on meanwhile looks for the player again. The one who watches is not there.</summary>
+        [HarmonyPatch(typeof(StaticLampAction), nameof(StaticLampAction.ApplyActiveRuntimeState))]
+        private static class LampSeesFriend { private static void Postfix(StaticLampAction __instance) { if (_friend != null && _friend.Root) __instance._playerTransform = _friend.Root.transform; } }
+
+        [HarmonyPatch(typeof(StaticLightPoint), nameof(StaticLightPoint.Start))]
+        private static class NewLightSeesFriend { private static void Postfix(StaticLightPoint __instance) { if (_friend != null && _friend.Root) __instance._playerTransform = _friend.Root.transform; } }
 
         /// <summary>A healing lamp beside the friend heals the friend, not the one who watches.</summary>
         [HarmonyPatch(typeof(StaticLampAction), nameof(StaticLampAction.CheckPlayerHealing))]

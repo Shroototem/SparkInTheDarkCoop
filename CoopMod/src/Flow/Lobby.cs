@@ -55,7 +55,7 @@ namespace SparkCoop.Flow
             Session.On(Msg.SetReady, (from, r) => SetReady(from, r.Bool()));
             Session.On(Msg.LevelChange, OnLevelChange);
             Session.On(Msg.LevelDone, (from, r) => OnLevelDone());
-            Session.On(Msg.RunEnded, (from, r) => { if (Session.IsGuest) LetGoOfWorld(r.String()); });
+            Session.On(Msg.RunEnded, (from, r) => { if (!Session.IsGuest) return; Level = ""; LetGoOfWorld(r.String()); });
         }
 
         public override void SessionStarted()
@@ -96,6 +96,7 @@ namespace SparkCoop.Flow
         {
             Seats.Remove(player.Id);
             _waitForRecord.Remove(player.Id);
+            _afterDeath.Remove(player.Id);
             if (Session.IsHost) Publish();
         }
 
@@ -117,7 +118,7 @@ namespace SparkCoop.Flow
             if (CharacterSelection.Instance) Object.Destroy(CharacterSelection.Instance.gameObject);
             CharacterSelection.Instance = null;
             LevelPreload.Drop();
-            SceneManager.LoadSceneAsync("StartMenu");
+            _menu = SceneManager.LoadSceneAsync("StartMenu");
         }
 
         // ---------------------------------------------------------------- host: choosing the game
@@ -264,12 +265,13 @@ namespace SparkCoop.Flow
             }
         }
 
-        private static AsyncOperation _heroScreen;
+        private static AsyncOperation _heroScreen, _menu;
 
         /// <summary>Once: a second copy of it would throw away what was chosen so far.</summary>
         private static void ShowHeroScreen()
         {
-            if (SceneManager.GetActiveScene().name == "CharacterSelection" || (_heroScreen != null && !_heroScreen.isDone)) return;
+            bool leaving = _menu != null && !_menu.isDone;
+            if ((SceneManager.GetActiveScene().name == "CharacterSelection" && !leaving) || (_heroScreen != null && !_heroScreen.isDone)) return;
             _heroScreen = SceneManager.LoadSceneAsync("CharacterSelection");
         }
 
@@ -432,6 +434,7 @@ namespace SparkCoop.Flow
                 w.String(text);
                 Session.Send(w);
                 CoopMod.CloseWorld();
+                Level = "";
                 Curtain = text;
                 Necropolis.Instance.CompleteHero(false);
                 SaveGameSystem.DeleteSaveFile();

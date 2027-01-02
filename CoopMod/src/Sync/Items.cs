@@ -100,6 +100,7 @@ namespace SparkCoop.Sync
 
         private static void Take(string id)
         {
+            TrapOwners.Remove(id);
             var w = Session.Begin(Msg.ItemTaken);
             w.String(id);
             w.Byte(Session.LocalId);
@@ -183,7 +184,8 @@ namespace SparkCoop.Sync
             byte owner = r.Byte();
             if (Session.IsHost)
             {
-                if (_mine.ContainsKey(id) || (_owner.TryGetValue(id, out byte other) && other != from && Session.Player(other) != null))
+                // The host may have picked it up a moment ago, before the next look at what it carries.
+                if (_mine.ContainsKey(id) || Carried().ContainsKey(id) || (_owner.TryGetValue(id, out byte other) && other != from && Session.Player(other) != null))
                 {
                     var no = Session.Begin(Msg.ItemRefused);
                     no.String(id);

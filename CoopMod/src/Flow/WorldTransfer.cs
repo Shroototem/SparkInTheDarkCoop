@@ -40,7 +40,7 @@ namespace SparkCoop.Flow
         private static Snapshot _snapshot;
 
         public override void Init() => Session.On(Msg.WorldSnapshot, OnSnapshot);
-        public override void SessionEnded() => _snapshot = null;
+        public override void SessionEnded() { _snapshot = null; _packed = null; _packedIn = -1; }
         /// <summary>Guest: a world is on its way in.</summary>
         public static bool Loading => _snapshot != null;
         private static float _started;
@@ -50,7 +50,11 @@ namespace SparkCoop.Flow
         /// <summary>The game goes on placing keys and deciding gates for a moment after a level was made.</summary>
         public static bool Settled => Time.timeSinceLevelLoad > 2.5f && (Time.timeSinceLevelLoad > 12f || !Object.FindObjectOfType<ContainerFinder>());
 
-        public static void SendTo(PlayerInfo player, Seat seat, bool afterDeath)
+        /// <summary>The world in this frame, packed, and how many objects it has. At the start of a level everybody gets the same one.</summary>
+        private static NetWriter _packed;
+        private static int _packedIn = -1, _objects;
+
+        private static void Pack()
         {
             var world = new GameData { LevelData = SaveGameSystem.GetLevelData(), GeneralData = SaveGameSystem.GetGeneralData(), PlayerData = new PlayerData() };
             var carried = new HashSet<string>(MainChar.Instance.Inventory.GetComponentsInChildren<SaveableObject>(true).Concat(MainChar.Instance.GetComponentsInChildren<SaveableObject>(true))
@@ -76,13 +80,22 @@ namespace SparkCoop.Flow
                 else { world.StaticObjectStates.Keys.Add(entry.Key); world.StaticObjectStates.Values.Add(json); }
             }
 
+            _packed = new NetWriter(262144);
+            _packed.PackedText(JsonUtility.ToJson(world));
+            _packed.VarUInt((uint)gone.Count);
+            foreach (string id in gone) _packed.String(id);
+            _packedIn = Time.frameCount;
+            _objects = world.StaticObjectStates.Keys.Count + world.DynamicObjects.Count;
+        }
+
+        public static void SendTo(PlayerInfo player, Seat seat, bool afterDeath)
+        {
+            if (_packedIn != Time.frameCount) Pack();
             Records.Current.TryGetValue(player.Key, out var record);
             if (record != null) Items.RemoveWhatIsNotTheirs(record, player);
 
             var w = Session.Begin(Msg.WorldSnapshot);
-            w.PackedText(JsonUtility.ToJson(world));
-            w.VarUInt((uint)gone.Count);
-            foreach (string id in gone) w.String(id);
+            w.Append(_packed);
             w.Bool(record != null);
             if (record != null) record.Write(w);
             else { w.String(seat.Hero); w.Byte((byte)seat.Class); w.String(seat.Look); }
@@ -96,7 +109,7 @@ namespace SparkCoop.Flow
                 w.VarUInt((uint)damaged.Length);
                 foreach (string id in damaged) w.String(id);
             }
-            Log.Info("World", $"Sending the world to {player.Name}: {world.StaticObjectStates.Keys.Count + world.DynamicObjects.Count} objects, {w.Length / 1024} KB.");
+            Log.Info("World", $"Sending the world to {player.Name}: {_objects} objects, {w.Length / 1024} KB.");
             Session.Send(w, player.Id);
             player.HasWorld = true;
             CoopMod.GaveWorldTo(player);

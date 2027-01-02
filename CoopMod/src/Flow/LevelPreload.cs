@@ -14,10 +14,20 @@ namespace SparkCoop.Flow
     {
         private static AsyncOperation _op;
         private static string _level;
+        /// <summary>The level nobody needs any more, and whether it has been there.</summary>
+        private static string _unwanted;
+        private static bool _passed;
 
         public static bool Active => _op != null;
-        /// <summary>A level nobody needs any more is on its way out. Unity can only finish it first, so it is hidden.</summary>
-        public static bool Dropping { get; private set; }
+        /// <summary>A level nobody needs any more is on its way out. Unity can only finish it first, so it is hidden until what follows is there.</summary>
+        public static bool Dropping
+        {
+            get
+            {
+                if (_passed && SceneManager.GetActiveScene().name != _unwanted) { _unwanted = null; _passed = false; }
+                return _unwanted != null;
+            }
+        }
 
         public static void Start(string level)
         {
@@ -39,7 +49,7 @@ namespace SparkCoop.Flow
         public static void Drop()
         {
             if (_op == null) return;
-            Dropping = true;
+            _unwanted = _level;
             _op.allowSceneActivation = true;
             _op = null;
         }
@@ -49,9 +59,9 @@ namespace SparkCoop.Flow
         {
             private static bool Prefix()
             {
-                if (!Dropping) return true;
+                if (_unwanted == null || _passed || SceneManager.GetActiveScene().name != _unwanted) return true;
                 Lobby.MoveToScene();
-                Dropping = false;
+                _passed = true;
                 return false;
             }
         }

@@ -116,6 +116,7 @@ namespace SparkCoop.Sync
             if (!CoopMod.InWorld || !MainChar.Instance) return;
             foreach (var a in _all.Values) Show(a);
             if (Session.PlayerCount < 2) return;
+            if (CoopMod.OnBeat(5)) StandInTheirLight();
 
             var hero = MainChar.Instance;
             bool all = _tellAll;
@@ -133,6 +134,22 @@ namespace SparkCoop.Sync
             }
             var w = Session.Begin(Msg.HeroAnim);
             if (_mine.Collect(w, all)) Session.Send(w); else Session.Discard(w);
+        }
+
+        /// <summary>The lantern of somebody else holds back the darkness like one's own, as far as it shines. It fades within two seconds, so four looks a second are enough.</summary>
+        private static void StandInTheirLight()
+        {
+            var hero = MainChar.Instance.Character;
+            if (hero.IsDead || Downed.IsDown || hero.LightLevel >= 2f) return;
+            var eyes = MainChar.Instance.transform.position + Vector3.up * 1.5f;
+            foreach (var a in _all.Values)
+            {
+                if (!a.Root || !a.Root.activeSelf || !a.Light.enabled) continue;
+                var lamp = a.Position + Vector3.up * 1.5f;
+                if ((lamp - eyes).sqrMagnitude > a.Light.range * a.Light.range || Physics.Linecast(lamp, eyes, LayerMask.GetMask(Layers.Walls, Layers.Doors))) continue;
+                hero.LightLevel = 2f;
+                return;
+            }
         }
 
         private void SendPose(MainChar hero, bool all)
@@ -206,7 +223,7 @@ namespace SparkCoop.Sync
             var lamp = hero.GetLamp();
             bool lit = lamp && lamp.LampMode == LampMode.On;
             var color = lit ? (Color32)lamp.PointLight.color : new Color32();
-            byte intensity = lit ? (byte)Mathf.Clamp(lamp._originalIntensity * 20f, 1f, 255f) : (byte)0, range = lit ? (byte)Mathf.Clamp(hero.GetDefaultVisionRange() * 4f, 0f, 255f) : (byte)0;
+            byte intensity = lit ? (byte)Mathf.Clamp(lamp._originalIntensity * 20f, 1f, 255f) : (byte)0, range = lit ? (byte)Mathf.Clamp(lamp.GetTargetRange() * 4f, 0f, 255f) : (byte)0;
             string light = lit ? color + "/" + intensity + "/" + range : "";
             if (all || light != _lamp) { changed |= Look.Lamp; _lamp = light; }
             if (changed == 0) return;

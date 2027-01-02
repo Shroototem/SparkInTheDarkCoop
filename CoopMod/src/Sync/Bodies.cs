@@ -73,12 +73,12 @@ namespace SparkCoop.Sync
             var creature = body as Creature;
             if ((creature && creature.IsEnvironment) || !(Items.IdOf(body) is string id)) return;
             var ragdoll = body.GetComponent<RagdollBehavior>();
-            // What it holds goes with it or is an item of its own.
-            var middle = ragdoll && ragdoll.BonesRoot ? ragdoll.BonesRoot.GetComponentsInChildren<Rigidbody>(true).FirstOrDefault(p => !p.GetComponentInParent<HandItem>()) : body.GetComponent<Rigidbody>();
+            // What it holds goes with it or is an item of its own. Its loot is switched off until somebody takes it, so that counts too.
+            var middle = ragdoll && ragdoll.BonesRoot ? ragdoll.BonesRoot.GetComponentsInChildren<Rigidbody>(true).FirstOrDefault(p => !p.GetComponentInParent<HandItem>(true)) : body.GetComponent<Rigidbody>();
             // Some bodies of the level never move.
             if (!middle || (!creature && middle.isKinematic)) return;
             // By name, because a skeleton that falls apart gets another order.
-            var parts = middle.gameObject == body.gameObject ? new[] { middle } : body.GetComponentsInChildren<Rigidbody>(true).Where(p => p.gameObject != body.gameObject && !p.GetComponentInParent<HandItem>()).OrderBy(p => p.name, StringComparer.Ordinal).Take(64).ToArray();
+            var parts = middle.gameObject == body.gameObject ? new[] { middle } : body.GetComponentsInChildren<Rigidbody>(true).Where(p => p.gameObject != body.gameObject && !p.GetComponentInParent<HandItem>(true)).OrderBy(p => p.name, StringComparer.Ordinal).Take(64).ToArray();
             var b = new Body { Id = CreatureSync.Hash(id), Object = body.gameObject, Creature = creature, Middle = middle, Parts = parts, Dead = !creature || creature.IsDead, MovedAt = Time.unscaledTime };
             _all[b.Id] = b;
         }

@@ -33,7 +33,7 @@ namespace SparkCoop.Net
     public sealed class Session : ITransportEvents
     {
         /// <summary>Goes up when the messages change. The version number only changes when the mod is published, so builds in between are told apart by this.</summary>
-        public const ushort Protocol = 11;
+        public const ushort Protocol = 12;
         public const byte HostId = 0;
         public const byte All = 255;
         public const byte FirstWorldMsg = 64;
@@ -248,7 +248,7 @@ namespace SparkCoop.Net
         public void Flush() { foreach (var t in _transports) t.Flush(); }
 
         /// <summary>A message that turned out to have nothing to say.</summary>
-        public void Discard(NetWriter w) { if (_pool.Count < 8) _pool.Push(w); }
+        public void Discard(NetWriter w) { if (_pool.Count < 8 && w.Buffer.Length <= 65536) _pool.Push(w); }
 
         private void Deliver(byte[] data, int length, byte to, byte except)
         {

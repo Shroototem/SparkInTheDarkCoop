@@ -377,7 +377,7 @@ namespace SparkCoop.Sync
             public float Before;
             public bool Kill, Passive, Shield;
             public int[] Pending;
-            public Buff[] Buffs;
+            public Buff[] Old, Buffs;
         }
 
         private static Hit _hit;
@@ -386,8 +386,9 @@ namespace SparkCoop.Sync
         {
             if (_hit != null || !IsPuppet(c) || c.IsDead) return null;
             // The game only refreshes a debuff the creature already has. Without the old one, every hit's debuff is new and is sent.
-            foreach (var b in c.Character.Buffs.Where(b => b && b.AddedBy == MainChar.Instance.Character).ToArray()) DropBuff(c.Character, b);
-            return _hit = new Hit { Before = Health(c)?.CurrentValue ?? 0f, Pending = Pending(c), Buffs = c.Character.Buffs.ToArray() };
+            var old = c.Character.Buffs.Where(b => b && b.AddedBy == MainChar.Instance.Character).ToArray();
+            foreach (var b in old) c.Character.Buffs.Remove(b);
+            return _hit = new Hit { Before = Health(c)?.CurrentValue ?? 0f, Pending = Pending(c), Old = old, Buffs = c.Character.Buffs.ToArray() };
         }
 
         private static void DropBuff(CharacterBase c, Buff b) { c.Buffs.Remove(b); Object.Destroy(b.gameObject); }
@@ -402,6 +403,8 @@ namespace SparkCoop.Sync
             float damage = hit.Before - (spec?.CurrentValue ?? 0f);
             var triggers = Pending(c).Except(hit.Pending).ToArray();
             var buffs = c.Character.Buffs.Except(hit.Buffs).Where(b => b).ToArray();
+            // What this hit did not renew goes on: whoever bleeds to death from it is this player's kill.
+            foreach (var b in hit.Old.Where(b => b)) if (buffs.Any(n => n.Name == b.Name)) Object.Destroy(b.gameObject); else c.Character.Buffs.Add(b);
             if (damage <= 0f && triggers.Length == 0 && !hit.Kill && !hit.Shield && buffs.Length == 0) return;
             if (hit.Kill) _byCreature[c].KilledByMe = true;
             var w = Session.Begin(Msg.CreatureHit);
@@ -481,7 +484,8 @@ namespace SparkCoop.Sync
             bool bolt = (bits & 4) != 0;
             if (bolt) Fights.Landed(from);
             var friend = Avatars.Of(from);
-            if (friend == null || !c.BloodPoint || (c.transform.position - Camera.main.transform.position).sqrMagnitude > 900f) return;
+            // Without the camera, like at a campfire, nobody sees it.
+            if (friend == null || !c.BloodPoint || !Camera.main || (c.transform.position - Camera.main.transform.position).sqrMagnitude > 900f) return;
             if (bolt)
             {
                 if (!c.MakeSkeletonDustEffect(c.BloodPoint.position)) EffectsManager.Instance.MakeBloodEffect(type, c.BloodPoint.position, c);

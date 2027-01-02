@@ -26,6 +26,7 @@ namespace SparkCoop.Screens
         private static GameObject _button, _party;
         private static Page _page;
         private static string _drawn;
+        private static readonly Dictionary<byte, Text> _pings = new Dictionary<byte, Text>();
 
         private static UserInterface Ui => UserInterface.Instance;
 
@@ -52,8 +53,10 @@ namespace SparkCoop.Screens
             }
             if (!Ui.GameMenu.activeSelf) return;
             if (!_party) Build();
-            string now = string.Join("|", Session.Players.Select(p => p.Id + p.Name + PingOf(p) + Fallen(p) + PauseVote.Agrees(p.Id)).ToArray()) + PauseVote.Paused;
+            string now = string.Join("|", Session.Players.Select(p => p.Id + p.Name + Fallen(p) + PauseVote.Agrees(p.Id)).ToArray()) + PauseVote.Paused;
             if (now != _drawn) { _drawn = now; DrawParty(); }
+            // These change all the time. New buttons for it could swallow a click.
+            foreach (var p in Session.Players) if (_pings.TryGetValue(p.Id, out var ping) && ping.text != PingOf(p)) ping.text = PingOf(p);
         }
 
         // ---------------------------------------------------------------- the players
@@ -81,6 +84,7 @@ namespace SparkCoop.Screens
         private static void DrawParty()
         {
             foreach (Transform old in _party.transform) Object.Destroy(old.gameObject);
+            _pings.Clear();
             Write("LOBBY", 30, Gold, TextAnchor.MiddleLeft, 0f, 0f, 200f);
             var pause = CopyButton(_party.transform, PauseVote.Paused ? "VOTE TO CONTINUE" : "VOTE TO PAUSE", PauseVote.Vote);
             Overlay.Place((RectTransform)pause.transform, Vector2.up, Vector2.up, Vector2.up, new Vector2(230f, 0f), new Vector2(330f, 44f));
@@ -91,7 +95,7 @@ namespace SparkCoop.Screens
                 Write(p.Name, 24, Overlay.Light, TextAnchor.MiddleLeft, 0f, y, 330f);
                 if (Fallen(p)) Icon(Skull, Ui.NegativeColor, -38f, y);
                 if (PauseVote.Agrees(id)) Icon(Markers.Check, Green, -74f, y);
-                Write(PingOf(p), 20, Overlay.Grey, TextAnchor.MiddleRight, 330f, y, 100f);
+                _pings[id] = Write(PingOf(p), 20, Overlay.Grey, TextAnchor.MiddleRight, 330f, y, 100f);
                 if (Session.IsHost && !p.IsLocal)
                 {
                     var kick = CopyButton(_party.transform, "KICK", () => Session.Kick(id));
@@ -109,7 +113,7 @@ namespace SparkCoop.Screens
         private static void Icon(Sprite sprite, Color color, float x, float y) =>
             Overlay.Place(Markers.Picture("Icon", _party.transform, sprite, color).rectTransform, Vector2.up, Vector2.up, Vector2.up, new Vector2(x, y - 9f), new Vector2(26f, 26f));
 
-        private static void Write(string what, int size, Color color, TextAnchor anchor, float x, float y, float width)
+        private static Text Write(string what, int size, Color color, TextAnchor anchor, float x, float y, float width)
         {
             var text = Object.Instantiate(Ui.GameMenu.transform.Find("PauseText").gameObject, _party.transform).GetComponent<Text>();
             Translated(text.gameObject);
@@ -119,6 +123,7 @@ namespace SparkCoop.Screens
             text.alignment = anchor;
             text.horizontalOverflow = HorizontalWrapMode.Overflow;
             Overlay.Place(text.rectTransform, Vector2.up, Vector2.up, Vector2.up, new Vector2(x, y), new Vector2(width, 44f));
+            return text;
         }
 
         private static GameObject CopyButton(Transform parent, string label, Action action)

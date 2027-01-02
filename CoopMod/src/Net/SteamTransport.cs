@@ -134,10 +134,13 @@ namespace SparkCoop.Net
                 }
             }
 
-            if (_pollGroup != HSteamNetPollGroup.Invalid)
-                Drain(events, SteamNetworkingSockets.ReceiveMessagesOnPollGroup(_pollGroup, _msgPtrs, MaxMessagesPerPoll));
-            if (_outgoing != HSteamNetConnection.Invalid)
-                Drain(events, SteamNetworkingSockets.ReceiveMessagesOnConnection(_outgoing, _msgPtrs, MaxMessagesPerPoll));
+            // All there is: in a game that hardly draws, like behind another window, the rest would pile up.
+            int count = MaxMessagesPerPoll;
+            while (count == MaxMessagesPerPoll && _pollGroup != HSteamNetPollGroup.Invalid)
+                Drain(events, count = SteamNetworkingSockets.ReceiveMessagesOnPollGroup(_pollGroup, _msgPtrs, MaxMessagesPerPoll));
+            count = MaxMessagesPerPoll;
+            while (count == MaxMessagesPerPoll && _outgoing != HSteamNetConnection.Invalid)
+                Drain(events, count = SteamNetworkingSockets.ReceiveMessagesOnConnection(_outgoing, _msgPtrs, MaxMessagesPerPoll));
         }
 
         private void Drain(ITransportEvents events, int count)
@@ -163,6 +166,7 @@ namespace SparkCoop.Net
 
         public void Send(int connection, byte[] data, int count)
         {
+            if (!_open.Contains((uint)connection)) return;
             // Everything in order and complete, like the TCP connection. Steam puts small messages together until Flush.
             int flags = Constants.k_nSteamNetworkingSend_Reliable;
             EResult result;

@@ -55,6 +55,8 @@ namespace SparkCoop.Screens
         }
 
         public override void PlayerLeft(PlayerInfo player) => Forget(player.Id);
+        public override void SessionEnded() => FreeEdge();
+        private static void FreeEdge() { if (_edge) { _edge.Release(); Object.Destroy(_edge); } _edge = null; }
 
         private static void Forget(byte id)
         {
@@ -84,16 +86,6 @@ namespace SparkCoop.Screens
         {
             if (!_root || !Wanted || camera != Camera.main || camera.targetTexture) return;
             _drawn = true;
-            float scale = Screen.height / 1080f;
-            if (!_edge || _edge.width != Screen.width || _edge.height != Screen.height)
-            {
-                if (_edge) { _edge.Release(); Object.Destroy(_edge); }
-                _edge = new RenderTexture(Screen.width, Screen.height, 0, RenderTextureFormat.ARGBHalf) { antiAliasing = 4 };
-                _picture.texture = _edge;
-            }
-            _draw.Clear();
-            _draw.SetRenderTarget(_edge);
-            _draw.ClearRenderTarget(false, true, Color.clear);
             _visible.Clear();
             _own.Clear();
             bool marked = Rules.Has(Rule.Markers);
@@ -107,6 +99,19 @@ namespace SparkCoop.Screens
                 Point(a.Id, at, here && marked);
                 if (here && marked && InView(at, 0.25f) && (Downed.IsDown || (a.Position - hero).sqrMagnitude > Inside * Inside)) AddShown(_bodies[a.Id], _visible);
             }
+            // With nobody in view there is nothing to draw.
+            _picture.enabled = _visible.Count > 0;
+            if (_visible.Count == 0) return;
+            float scale = Screen.height / 1080f;
+            if (!_edge || _edge.width != Screen.width || _edge.height != Screen.height)
+            {
+                FreeEdge();
+                _edge = new RenderTexture(Screen.width, Screen.height, 0, RenderTextureFormat.ARGBHalf) { antiAliasing = 4 };
+                _picture.texture = _edge;
+            }
+            _draw.Clear();
+            _draw.SetRenderTarget(_edge);
+            _draw.ClearRenderTarget(false, true, Color.clear);
             foreach (var ring in Rings)
                 for (int i = 0; i < 8; i++)
                 {
@@ -114,7 +119,7 @@ namespace SparkCoop.Screens
                     Body(camera, new Vector2(Mathf.Cos(angle) * far / Screen.width, Mathf.Sin(angle) * far / Screen.height), ring.y * Linear(Outline));
                 }
             // The body itself stays as it is, and so does the local hero in front of or behind it.
-            if (_visible.Count > 0) AddShown(_hero, _own);
+            AddShown(_hero, _own);
             _visible.AddRange(_own);
             Body(camera, Vector2.zero, 0f);
             Graphics.ExecuteCommandBuffer(_draw);

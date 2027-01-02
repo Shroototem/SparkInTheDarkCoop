@@ -71,6 +71,9 @@ namespace SparkCoop.Net
             _pos += n;
         }
 
+        /// <summary>What another one holds, as if it had been written here.</summary>
+        public void Append(NetWriter other) { Ensure(other._pos); System.Buffer.BlockCopy(other._buf, 0, _buf, _pos, other._pos); _pos += other._pos; }
+
         /// <summary>Data with its length in front.</summary>
         public void Bytes(byte[] data, int count)
         {

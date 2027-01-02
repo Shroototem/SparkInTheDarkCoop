@@ -45,6 +45,8 @@ namespace SparkCoop.Flow
             Session.On(Msg.PauseState, OnState);
         }
 
+        /// <summary>The game stands still while the Steam overlay is open. Whoever joins from there would stay like that, in front of a black hero screen.</summary>
+        public override void SessionStarted() => Apply(false);
         public override void WorldClosing() { Freeze(false); _votes.Clear(); }
         public override void PlayerGotWorld(PlayerInfo player) => Tell(player.Id);
 
@@ -60,7 +62,7 @@ namespace SparkCoop.Flow
         public override void Update()
         {
             if (!CoopMod.InWorld) return;
-            if (Session.IsHost && Voters().Count() != _votes.Count) Count();
+            if (Session.IsHost && (Voters().Count() != _votes.Count || Voters().Any(id => !_votes.ContainsKey(id)))) Count();
             if (!Paused || !ExperimentalCamera.Instance) return;
             // The game blurs the picture behind a menu bit by bit, and stands still itself.
             var blur = ExperimentalCamera.Instance.BlurVolume;
@@ -116,6 +118,11 @@ namespace SparkCoop.Flow
             if (Paused == on) return;
             Paused = on;
             Log.Info("Pause", on ? "Everybody agreed: the game is paused." : "The game goes on.");
+            Apply(on);
+        }
+
+        private static void Apply(bool on)
+        {
             Applying = true;
             try { Game._steamOverlayPauseRequested = false; Game.SetGamePause(on); }
             finally { Applying = false; }
